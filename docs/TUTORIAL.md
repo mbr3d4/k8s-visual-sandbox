@@ -1,6 +1,6 @@
 # 📖 Tutorial Completo — K8s Visual Sandbox
 
-Este guia prático mostra passo a passo como **preparar o ambiente**, **criar clusters Kind**, **montar e personalizar stacks (Observabilidade, Rocket.Chat + MongoDB e RabbitMQ multi-item)**, **usar o Agente SRE IA (LangChain + Ollama)** com Terraform-style Plan, **validar canais com detecção de typos**, **abrir URLs/credenciais** e **auditar tudo o que foi feito no cluster**.
+Este guia prático e ilustrado mostra passo a passo como **preparar o ambiente**, **criar clusters Kind**, **montar e personalizar stacks (ChatOps Rocket.Chat + MongoDB, Observabilidade multi-grupo e RabbitMQ agrupado)**, **executar o Agente SRE IA (LangChain + Ollama)** com **Terraform-style Plan**, **implantar em ondas com testes E2E reais**, **abrir URLs/credenciais** e **auditar tudo o que foi feito no cluster**.
 
 ---
 
@@ -31,7 +31,7 @@ OLLAMA_TEMPERATURE=0.1
 OLLAMA_TIMEOUT_MS=240000
 ```
 
-> **Dica:** Se o Ollama não estiver rodando, a aplicação continua funcionando normalmente em modo `Fallback Motor` (todas as validações determinísticas, ondas de deploy, detecção de typos e testes E2E seguem ativos).
+> **Dica:** Se o Ollama não estiver rodando, a plataforma continua operando normalmente em modo `Fallback Motor` (todas as validações determinísticas, ondas de deploy, detecção de typos e testes E2E permanecem ativos).
 
 ### 1.3 Subir a plataforma
 ```bash
@@ -43,16 +43,20 @@ Acesse **`http://localhost:3000`** no navegador.
 
 ## 2. Criando e Selecionando um Cluster Kind
 
-1. No canto superior direito, clique em **`+ Novo`** ao lado do seletor **Cluster Ativo**.
-2. Informe o nome do cluster (ex.: `lab-sre`), a quantidade de nós workers desejada e clique em **Criar Cluster**.
-3. Assim que o cluster ficar `Running`, o canvas sincroniza automaticamente e mostra o nó base (`lab-sre-control-plane`).
-   - Diferente de sandboxes engessados, o cluster começa **limpo**, refletindo apenas os workloads realmente existentes no cluster.
+1. No topo da tela, clique em **`+ Novo`** ao lado do seletor **Cluster Ativo** para abrir o **Gerenciador de Clusters Kubernetes**.
+2. Informe o nome do cluster (ex.: `teste6`), defina a quantidade de `Worker Nodes` e clique em **`+ Criar Cluster`**. Você também pode alternar entre múltiplos clusters locais ou remover clusters antigos no mesmo modal.
+
+![Gerenciador de Clusters Kubernetes](./images/01-gerenciador-clusters-kind.png)
+
+3. Assim que o cluster fica `Running`, o canvas sincroniza automaticamente mostrando apenas o nó real do cluster (`teste6-control-plane Ready`) — um ambiente limpo pronto para receber suas stacks pela barra lateral **Stacks** ou arrastando componentes individuais na aba **Componentes**.
+
+![Canvas Limpo Sincronizado com Catálogo de Stacks](./images/02-canvas-cluster-limpo-stacks.png)
 
 ---
 
-## 3. Adicionando Stacks Prontas (Observabilidade, ChatOps e RabbitMQ)
+## 3. Adicionando Stacks, Inspecionando Cards e Conferindo YAML
 
-Clique no botão **`Stacks`** no topo ou na aba **`Stacks`** da barra lateral esquerda para abrir o catálogo:
+Clique em **`+ Adicionar`** na stack desejada no catálogo lateral (**Stacks**):
 
 | Stack | O que provisiona | Namespace padrão |
 | :--- | :--- | :--- |
@@ -61,117 +65,147 @@ Clique no botão **`Stacks`** no topo ou na aba **`Stacks`** da barra lateral es
 | **RabbitMQ Mensageria Completa** | Broker Management (`5672`/`15672`/`15692`) + 5 cards agrupados (VHosts, Usuários App/Monitor, Exchanges, Filas+Bindings, Policies) | `messaging` |
 | **Observabilidade + Rocket.Chat** | Combo completo já integrado para roteamento de alertas por canal | `monitoring` + `chatops` |
 
-- **`+ Adicionar`**: soma a stack ao canvas atual (permite combinar várias stacks no mesmo cluster!).
-- **`Carregar`**: substitui os workloads atuais do canvas pela stack escolhida.
+### 3.1 Adicionando a Stack ChatOps (Rocket.Chat + MongoDB `rs0` + Webhook)
+Ao clicar em **`+ Adicionar`** em **Rocket.Chat + MongoDB**, os 5 recursos entram no canvas já auto-conectados (`rocketchat` ➔ `mongodb` via `MONGO`, `rocketchat-alerts-webhook` ➔ `rocketchat` via `#alerts`) e o agente IA inicia a análise de arquitetura automaticamente:
+
+![Stack Rocket.Chat + MongoDB no Canvas](./images/03-stack-chatops-rocketchat-mongodb.png)
+
+### 3.2 Editando Propriedades e Inspecionando Recomendações IA por Card
+- Clique em qualquer card para abrir o **Inspector lateral**.
+- Na aba **`Propriedades`**, você ajusta nome, namespace, imagem Docker, réplicas, portas ou configurações específicas (como `ROOT_URL` do Rocket.Chat):
+
+![Inspector Lateral - Propriedades do Rocket.Chat](./images/05-inspector-propriedades-rocketchat.png)
+
+- Quando um card exibe o badge **`✨ N`**, clique nele (ou na aba **`IA`** do Inspector) para visualizar as sugestões e pendências detectadas especificamente para aquele recurso:
+
+![Inspector Lateral - Aba IA no Webhook do Rocket.Chat](./images/04-inspector-aba-ia-webhook.png)
+
+### 3.3 Visualizando e Exportando Manifestos YAML em Tempo Real
+Clique em **`Ver YAML`** na barra superior para inspecionar todos os manifestos Kubernetes compilados em tempo real (além da aba **Configuração Kind**), podendo **Copiar** ou **Baixar `.yaml`**:
+
+![Manifestos Kubernetes Gerados em Tempo Real](./images/08-manifestos-yaml-compilados.png)
 
 ---
 
-## 4. Usando os Cards Únicos Multi-Grupo (Alertas & Recording Rules)
+## 4. Avaliação de Arquitetura & Streaming ao Vivo da IA
 
-Em vez de criar 50 ou 100 cards separados para alertas, você gerencia tudo dentro de **um único card**:
+Clicando em **`Ver Análise IA`** (ou quando novas stacks são adicionadas), o popup **Avaliação de Integrações & Arquitetura IA** exibe:
+1. As **5 etapas do processamento IA** (Inspeção do Cluster Real ➔ Mapeamento da Topologia ➔ Auditoria de Integrações & Pendências ➔ Raciocínio do Agente IA ➔ Conclusões & Atualização dos Cards).
+2. O **stream ao vivo de tokens** gerados pelo modelo local Ollama (`qwen38-davidau-iq2m`) junto dos logs detalhados (*O quê / Como / Para quê*):
 
-1. Clique no card **`cluster-alert-rules`** (`PrometheusRule`) ou **`cluster-record-rules`** (`RecordingRule`) no canvas.
-2. O Inspector expande automaticamente com:
-   - **Busca rápida** por nome de alerta, métrica PromQL, grupo ou canal.
-   - Botão **`+ Novo Grupo`** para organizar regras por domínio (ex.: `infra-alerts`, `app-alerts`, `database-alerts`).
-   - Botão **`+ Regra`** dentro de cada grupo para adicionar quantos alertas ou records quiser.
-3. **Decisão do canal Rocket.Chat por alerta**:
-   - Em cada alerta dentro de `cluster-alert-rules`, preencha o campo **`Canal Rocket.Chat`** (ex.: `#alertas-criticos` para alertas `critical` e `#alertas-warning` para alertas `warning`).
-   - O compilador gera automaticamente `labels.channel` no Prometheus e cria rotas dedicadas (`matchers: ['channel="#..."']`) + receivers no `alertmanager.yml`.
-4. Clicando em **`Ver YAML`** no topo, você confere em tempo real todos os manifestos compilados (incluindo o roteamento por canal no `alertmanager-config`), podendo copiar ou baixar o `.yaml`.
+![Popup Avaliação IA com Stream ao Vivo de Tokens](./images/06-popup-ia-streaming-tokens.png)
+
+3. Ao concluir, o popup apresenta o **Parecer do Arquiteto IA** (*O quê a IA avaliou & Por quê*), a **Ordem Recomendada de Instalação** e as sugestões distribuídas por card — gravando automaticamente a auditoria no cluster:
+
+![Popup Avaliação IA - Parecer e Ordem de Instalação](./images/07-popup-ia-parecer-ordem-instalacao.png)
 
 ---
 
-## 5. Usando os Cards Agrupados do RabbitMQ (com Olhinho nas Senhas)
+## 5. Pipeline SRE IA: Terraform-Style Plan, Ondas de Deploy & Testes E2E
 
-A stack do RabbitMQ usa **5 cards agrupados** conectados ao `rabbitmq-broker`:
+Clique em **`IA Pipeline`** no Header (ou **`Plan IA`** no canvas / **`Abrir Plan & Pipeline IA`** no popup) para abrir a tela flutuante **Agente SRE IA • Pipeline**.
 
-1. **`rabbitmq-vhosts`**: clique para adicionar quantos Virtual Hosts quiser (`+ Novo VHost`), escolhendo `quorum` ou `classic` (ex.: `/orders` e `/payments`).
-2. **`rabbitmq-users`**:
-   - Use **`+ App`** (usuário AMQP para microsserviços) ou **`+ Monitor`** (usuário read-only com tag `monitoring` e permissões `c:^$ w:^$ r:.*`).
-   - Clique no **olhinho (`👁`)** para revelar/ocultar senhas e no ícone de cópia para copiar em 1 clique.
-   - Adicione **vários VHosts** para o mesmo usuário com `+ VHost`.
-   - O `rabbitmq-broker` também possui **olhinho (`👁`)** para **Senha Admin** e **Erlang Cookie**.
-3. **`rabbitmq-exchanges`**: adicione quantas Exchanges (`topic`, `direct`, `fanout`, `headers`) precisar, com autocomplete dos VHosts do canvas.
-4. **`rabbitmq-queues`**:
-   - Adicione quantas Filas precisar e configure **aonde cada fila está linkada** no bloco **`Linkada em Exchanges (Bindings)`** (`+ Binding`, escolhendo Exchange + Routing Key com autocomplete).
-   - Opcionalmente informe **Dead Letter Exchange**, **DLX Routing Key** e **TTL (ms)**.
-5. **`rabbitmq-policies`**: adicione múltiplas Policies por VHost e regex com atalhos `+TTL`, `+MaxLen` e `+DLX`.
+### 5.1 Gerar Plan (`Gerar Plan (IA)`)
+O Plan executa até **8 validações determinísticas detalhadas (`O quê / Como / Por quê / Evidências`)** + revisão arquitetural pelo LangChain/Ollama:
+- Mostra **Riscos Identificados**, **Recomendações**, **Ordem de Instalação por Dependência (em Ondas)** e o **Diff estilo Terraform** (`+ criar`, `~ atualizar`, `! bloqueio`):
 
-> **Tudo é compilado nativamente em `definitions.json`** com hashes `SHA-256` reais (`rabbit_password_hashing_sha256`), sem hooks frágeis de inicialização.
+![Pipeline SRE IA - Terraform-Style Plan, Ondas e Diff](./images/09-pipeline-ia-plan-ondas-diff.png)
 
----
+### 5.2 Implantação Ordenada em Ondas (`Plan + Implantar + Testar`)
+Ao executar a pipeline completa, os manifestos são aplicados em ondas respeitando dependências:
+- **Onda 1**: Fundação (`Namespaces`, `Secrets`, `ConfigMaps`).
+- **Onda 2**: Dados & Mensageria (`MongoDB`, `RabbitMQ`) — a pipeline aguarda automaticamente o `MongoDB` inicializar e eleger `ReplicaSet rs0 PRIMARY` antes de liberar a próxima onda:
 
-## 6. Avaliando Integrações e Executando a Pipeline SRE IA
+![Pipeline SRE IA - Execução Ordenada em Ondas](./images/10-pipeline-ia-deploy-em-ondas.png)
 
-### 6.1 Badges por Card (`✨ N`), Aba `IA` no Inspector e Popup de Análise IA
-- Sempre que você adiciona novos recursos ou stacks, cada card exibe um badge **`✨ N`** com a contagem de sugestões de conexão, integrações possíveis ou pendências técnicas.
-- Clicando no badge do card (ou selecionando o card e abrindo a aba **`IA`** no Inspector lateral), você vê exatamente o que a IA detectou naquele recurso — como os canais `#alertas-criticos` e `#alertas-warning` marcados como **PENDÊNCIA** para auto-criação no Rocket.Chat junto das recomendações do Ollama.
-- Clicando em **`Ver Análise IA`** na barra superior do canvas, o popup **Avaliação de Integrações & Arquitetura IA** exibe as **5 etapas do processamento**, o **parecer técnico do arquiteto IA** (*O quê a IA avaliou & Por quê*), a **ordem recomendada de instalação**, as **pendências agrupadas por card** e os **logs completos em tempo real** (com gravação automática na auditoria do cluster).
+- **Onda 3 e 4**: Aplicações dependentes (`Rocket.Chat`, `Alertmanager`, `Prometheus`, `Grafana`), reconciliação de pendências técnicas e provisionamento automático de canais/webhooks no Rocket.Chat.
 
-### 6.2 Terraform-Style Plan (`Gerar Plan (IA)`)
-Clique em **`IA Pipeline`** no topo (ou **`Plan IA`** no canvas / **`Abrir Plan & Pipeline IA`** no popup) para abrir a tela flutuante **Agente SRE IA • Pipeline** conectada ao **Ollama Online (`qwen38-davidau-iq2m`)**.
+### 5.3 Aprovação Condicionada a 100% dos Testes + Acessos Diretos nos Cards
+A IA só marca a pipeline como **`CONCLUÍDO (100% TESTES OK)`** após todos os rollouts e testes E2E reais dentro do cluster passarem (ex.: `MongoDB ReplicaSet rs0 PRIMARY` + API `Rocket.Chat v6.13`).
 
-Escolha **`Gerar Plan (IA)`** para executar as **8 validações auditáveis (`O quê / Como / Por quê / Evidências`)**:
-  1. **Sintaxe YAML** dos manifestos compilados.
-  2. **Duplicidades** (recursos K8s, regras PromQL e entidades RabbitMQ).
-  3. **Namespaces** (criação automática antes dos workloads).
-  4. **Dependências** (MongoDB `--replSet rs0`, `MONGO_URL` no Rocket.Chat, Broker RabbitMQ, bindings de filas).
-  5. **Configs & Volumes** (garantia de referências no mesmo namespace).
-  6. **Rede & Serviços** (pareamento Deployment ↔ Service, seletores e portas).
-  7. **Ordem de Instalação por Ondas** (Onda 1 Fundação ➔ Onda 2 Dados/Brokers ➔ Onda 3 Apps/Coletores ➔ Onda 4 Dashboards).
-  8. **Canais Rocket.Chat & Detecção de Typos**:
-     - Se você digitou `#alertas-criticos` mas já existe `#alerta-criticos` no Rocket.Chat, o Plan exibe **`⚠ AUTO-REMAP (94% similar)`** e oferece o botão **`Corrigir typos nos cards`**.
-     - Se o canal não existir (ex.: `#alertas-warning`), o Plan agenda **`+ AUTO-CRIAR (novo canal + webhook)`**.
+Assim que a pipeline conclui verde:
+- O canvas sincroniza automaticamente e os cards mostram **`1/1 Ready`**;
+- Cada card exposto exibe o **link clicável direto** (ex.: **`↗ 172.18.0.2:31024`** com bolinha verde `ONLINE`) e o botão **`🔑 admin`** / **`🔑 Acesso`**;
+- O botão **`🌐 Acessos 2`** no topo centraliza todas as URLs, usuários, senhas (com olhinho `👁`), webhooks e túneis `kubectl port-forward` em `localhost`:
 
-### 6.3 Implantação Completa com Validação E2E (`Plan + Implantar + Testar`)
-Clique em **`Plan + Implantar + Testar`** (ou **`Aprovar Plan`**):
-1. Aplica os manifestos em **ondas ordenadas**, aguardando MongoDB/RabbitMQ ficarem prontos antes de subir dependentes.
-2. Remapeia typos de canais automaticamente e cria no MongoDB do Rocket.Chat os novos canais e Incoming Webhooks correspondentes.
-3. Reconcilia **pendências técnicas** em recursos que já estavam no cluster (ex.: se o Rocket.Chat foi instalado antes e o Alertmanager depois, ajusta configs e aplica `rollout restart` onde necessário).
-4. Executa a **bateria de testes E2E reais** com retry/backoff progressivo (MongoDB `rs0`, Rocket.Chat HTTP, Alertmanager ➔ Rocket.Chat, Prometheus targets/regras/séries `up`, Grafana proxy PromQL, RabbitMQ Management/filas/usuários e canais/webhooks no Rocket.Chat).
-5. Só conclui como **`CONCLUÍDO (100% TESTES OK)`** se **todos** os testes passarem.
+![Pipeline IA Concluída com 100% Testes OK e Acessos nos Cards](./images/11-pipeline-ia-concluida-acessos-cards.png)
 
 ---
 
-## 7. Acessando URLs, Usuários, Senhas e Túneis `localhost`
+## 6. Combinando Múltiplas Stacks (Observabilidade + ChatOps + RabbitMQ Agrupado)
 
-Após o deploy, existem **4 formas** de abrir seus serviços e copiar credenciais:
+Com o Rocket.Chat + MongoDB já rodando no cluster, você pode clicar em **`+ Adicionar`** nas stacks **Observabilidade Completa** e **RabbitMQ Mensageria Completa** para montar uma arquitetura completa no mesmo cluster:
 
-1. **Central de Acessos (`🌐 Acessos`) no Header**:
-   - Mostra todos os serviços do cluster com status **`ONLINE`** ao vivo, botão **`Abrir ↗`**, **olhinho (`👁`)** para senhas, cópia rápida de usuário/senha/DNS/webhooks, atalhos (`/targets`, `/alerts`, `/explore`) e botão **`Copiar Resumo`** (Markdown).
-   - Para serviços internos (`ClusterIP`, como MongoDB) ou se preferir acessar por `localhost`, clique em **`Túnel localhost:<porta>`** para iniciar/parar um `kubectl port-forward` gerenciado direto da interface.
-2. **Direto no Card do Canvas**: cada card implantado exibe o link clicável `↗ 172.18.x.x:<porta>` e o botão `🔑 Acesso`.
-3. **No Inspector lateral**: ao clicar em qualquer card implantado, o bloco **Acesso & Credenciais Ativas** aparece no topo das propriedades.
-4. **No resultado da Pipeline IA**: ao concluir com `PASSED`, a lista de URLs e logins aparece logo abaixo do parecer final.
+![Arquitetura Completa Multi-Stack no Canvas](./images/12-arquitetura-completa-multi-stack.png)
+
+### 6.1 Cards Únicos Multi-Grupo (Alertas & Recording Rules)
+- **`cluster-alert-rules`** (`PrometheusRule`): 1 único card com busca, **`+ Novo Grupo`** e **`+ Regra`** ilimitadas. Cada alerta define seu próprio **`Canal Rocket.Chat`** (ex.: `#alertas-criticos` e `#alertas-warning`), que o compilador transforma em rotas por canal no `alertmanager.yml`.
+- **`cluster-record-rules`** (`RecordingRule`): 1 único card com múltiplos grupos, `interval` por grupo e regras PromQL ilimitadas.
+
+### 6.2 Cards Agrupados do RabbitMQ (com Olhinho nas Senhas)
+A stack RabbitMQ utiliza **5 cards agrupados** conectados ao `rabbitmq-broker` (compilados nativamente em `definitions.json` com hash `SHA-256` por usuário):
+- **`rabbitmq-vhosts`**: múltiplos Virtual Hosts (`/orders`, `/payments`, etc.) com tipo padrão `quorum`/`classic`.
+- **`rabbitmq-users`**: usuários **`+ App`** e **`+ Monitor`** (read-only `c:^$ w:^$ r:.*`), múltiplos VHosts por usuário e **olhinho (`👁`) para ocultar/exibir senhas** (também disponível na Senha Admin e Erlang Cookie do `rabbitmq-broker`).
+- **`rabbitmq-exchanges`**: múltiplas Exchanges (`topic`, `direct`, `fanout`, `headers`) com autocomplete de VHosts.
+- **`rabbitmq-queues`**: múltiplas Filas com **vínculos explícitos (`Exchange ➔ Routing Key`)**, DLX e TTL.
+- **`rabbitmq-policies`**: múltiplas Policies por VHost/regex com editor `definition` e atalhos (`+TTL`, `+MaxLen`, `+DLX`).
+
+### 6.3 Inteligência Cross-Stack: Métricas RabbitMQ, Detecção de Typos & Auto-Criação de Canais
+Assim que Observabilidade e RabbitMQ entram no canvas com o Rocket.Chat ativo, a IA avalia todas as integrações cruzadas automaticamente:
+- Detecta que o **`rabbitmq-broker`** expõe métricas Prometheus em `:15692` (`rabbitmq_prometheus`) para scraping automático pelo Prometheus;
+- Verifica os canais configurados nos alertas (`#alertas-criticos`, `#alertas-warning`) contra as salas reais do Rocket.Chat no MongoDB:
+  - **Typo detectado** (ex.: digitou `#alertas-criticos` quando `#alerta-criticos` já existe, distância Levenshtein ≤ 2): remapeia automaticamente e oferece correção nos cards em 1 clique;
+  - **Canal novo**: marca como **`PENDÊNCIA TÉCNICA`** e cria o canal + Incoming Webhook automaticamente durante o deploy!
+
+![Popup Avaliação IA Cross-Stack - RabbitMQ e Canais Rocket.Chat](./images/13-popup-ia-cross-stack-canais-rabbitmq.png)
 
 ---
 
-## 8. Auditoria Persistida no Cluster (`sandbox-audit`)
+## 7. Central de Acessos (`🌐 Acessos`), Credenciais & Túneis `localhost`
 
-Toda execução de **Plan**, **Deploy**, **Full Pipeline**, **Verify** ou **Análise IA** é registrada automaticamente:
-- **Dentro do cluster**: `ConfigMaps` no namespace dedicado `sandbox-audit` (oculto do canvas visual para não poluir a arquitetura).
-- **Espelho local**: arquivos JSON em `server/data/audit/<cluster>/`.
+Você pode acessar seus serviços e credenciais de **4 formas**:
+1. **Botão `🌐 Acessos` no Header**: lista todos os serviços ativos com status `ONLINE`, botão `Abrir ↗`, **olhinho (`👁`)** nas senhas, cópia em 1 clique, webhooks ativos do Rocket.Chat, atalhos (`/targets`, `/alerts`, `/explore`), botão **`Túnel localhost:<porta>`** (inicia/para `kubectl port-forward` gerenciado) e **`Copiar Resumo`** em Markdown.
+2. **Base de cada Card no Canvas**: link clicável direto + botão `🔑 admin` / `🔑 Acesso`.
+3. **Inspector lateral**: bloco **Acesso & Credenciais Ativas** no topo das propriedades do card selecionado.
+4. **Final da Pipeline IA**: lista rápida exibida automaticamente após aprovação (`PASSED`).
 
-Clique em **`Auditoria`** no Header para inspecionar:
-- Estado **Antes** vs **Depois** do cluster;
-- Mudanças aplicadas, ondas, pendências técnicas e correções de canal;
-- Decisões e pareceres do modelo IA (com duração, operação e modelo utilizado);
-- Comando `kubectl get cm ... -n sandbox-audit` pronto para copiar;
-- Resultado detalhado das validações, testes E2E e logs completos, com opção de **Baixar JSON** ou **Baixar Relatório `.txt`**.
+---
+
+## 8. Auditoria Persistida no Cluster (`namespace: sandbox-audit`)
+
+Toda execução de **Plan**, **Deploy**, **Full Pipeline**, **Verify** ou **Advise** é gravada automaticamente em `ConfigMaps` no namespace `sandbox-audit` (oculto do canvas visual) + espelho JSON em `server/data/audit/<cluster>/`.
+
+Clique em **`Auditoria`** no Header para navegar pelas abas:
+
+### 8.1 Resumo & Decisão IA
+Exibe status (`PASSED`, `PLAN_READY`, `COMPLETED`, `FAILED`), operação, modelo IA, duração, comando `kubectl get cm ... -n sandbox-audit` copiável, **Decisão da IA no Plan (`APPROVE`)**, **Parecer Final da IA** e botões **Baixar JSON** / **Baixar Relatório `.txt`**:
+
+![Auditoria no Cluster - Resumo e Decisão IA](./images/14-auditoria-resumo-decisao-ia.png)
+
+### 8.2 Antes vs Depois
+Compara o snapshot exato de **Como Estava Antes** (ex.: `0 recursos`) vs **Como Ficou Depois** (`5 recursos`, com status `1/1 Ready` / `Active`), o diff planejado e a saída literal do `kubectl apply`:
+
+![Auditoria no Cluster - Antes vs Depois](./images/15-auditoria-antes-vs-depois.png)
+
+### 8.3 Validações & Testes (`O quê / Como / Por quê`)
+Preserva permanentemente cada item validado no Plan (Sintaxe YAML, Duplicidades, Namespaces, Dependências, Configs & Volumes, Rede & Serviços, Ordem em Ondas, Canais Rocket.Chat) e os resultados dos testes E2E:
+
+![Auditoria no Cluster - Validações e Testes](./images/16-auditoria-validacoes-detalhadas.png)
 
 ---
 
 ## 9. Terminal `kubectl` Embarcado
 
-Na barra inferior da tela, clique em **`>_ Terminal kubectl`** para expandir o console:
-- Comandos rodam automaticamente no contexto do cluster ativo (`Auto --context` ➔ `--context kind-<cluster>`).
-- Use os atalhos prontos (`get pods -A`, `get svc -A`, `get nodes`, `get ns`, `audits`, `events`, `ollama list`) ou digite qualquer comando `kubectl`, `kind` ou `ollama`, acompanhando o status e tempo de execução (`OK • 52ms`).
+Na barra inferior da interface, clique em **`>_ Terminal kubectl`** para abrir o console integrado:
+- Mantém **`Auto --context`** habilitado automaticamente para o cluster ativo (`--context kind-<cluster>`).
+- Inclui atalhos prontos (`get pods -A`, `get svc -A`, `get nodes`, `get ns`, `audits`, `events`, `ollama list`) e exibe status e tempo de execução (`OK • 35ms`).
+
+![Terminal kubectl Embarcado no Rodapé](./images/17-terminal-kubectl-embarcado.png)
 
 ---
 
-## 🛠️ Solução de Problemas Rápida
+## 🛠️ Dicas e Solução de Problemas
 
-- **Ollama demorando ou offline**: verifique `ollama list` no terminal embarcado e ajuste `OLLAMA_TIMEOUT_MS` em `server/.env`. O motor determinístico assume automaticamente em caso de indisponibilidade.
-- **Alterou ConfigMap de Prometheus/Alertmanager/Grafana/RabbitMQ manualmente**: use a Pipeline IA — ela detecta `subPath` ConfigMaps desatualizados como pendência técnica e executa `kubectl rollout restart` automaticamente.
-- **Quer recomeçar do zero em um cluster limpo**: crie um novo cluster clicando em **`+ Novo`** no seletor do Header.
+- **Ollama lento ou offline**: confira os modelos disponíveis usando o atalho `ollama list` no terminal embarcado e ajuste `OLLAMA_TIMEOUT_MS` em `server/.env`. Se estiver offline, o motor determinístico assume automaticamente.
+- **Alterou ConfigMaps de Prometheus, Alertmanager, Grafana ou RabbitMQ**: execute pela **IA Pipeline** — ela detecta ConfigMaps montados com `subPath` como pendência técnica e aplica `kubectl rollout restart` automaticamente.
+- **Cluster limpo para novos testes**: clique em **`+ Novo`** no seletor de clusters no Header para criar um cluster Kind isolado em segundos.

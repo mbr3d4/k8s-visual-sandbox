@@ -2,7 +2,40 @@
 
 Plataforma visual interativa para projetar, validar, implantar, testar e auditar arquiteturas **Kubernetes** reais em clusters locais **Kind** — com **Agente SRE IA embarcado (LangChain + Ollama local)**, **Terraform-style Plan**, **Testes E2E automatizados**, **Auditoria gravada no cluster** e **Central de Acessos com credenciais e túneis `localhost`**.
 
-> 📖 **Quer um passo a passo prático de instalação e uso completo?** Leia o [**Tutorial Completo (docs/TUTORIAL.md)**](./docs/TUTORIAL.md).
+> 📖 **Quer um passo a passo prático e ilustrado de ponta a ponta (com 17 capturas de tela)?** Leia o [**Tutorial Completo (docs/TUTORIAL.md)**](./docs/TUTORIAL.md).
+
+---
+
+## 📸 Tour Visual pela Plataforma
+
+### 1. Arquitetura Completa Multi-Stack no Canvas (Observabilidade + Rocket.Chat/MongoDB + RabbitMQ Agrupado)
+Combine stacks inteiras em 1 clique pelo catálogo lateral (**Stacks**): **Rocket.Chat + MongoDB ReplicaSet (`rs0`)** já online (`1/1 Ready`, URL clicável `172.18.0.2:31024` + `🔑 admin`), **Observabilidade** (`cluster-alert-rules` e `cluster-record-rules` multi-grupo, Alertmanager, Prometheus e Grafana) e **RabbitMQ** agrupado (`rabbitmq-vhosts`, `rabbitmq-users` [app/monitoring], `rabbitmq-exchanges`, `rabbitmq-queues` com bindings explícitos e `rabbitmq-policies`).
+
+![Arquitetura Completa Multi-Stack no Canvas](./docs/images/12-arquitetura-completa-multi-stack.png)
+
+### 2. Pipeline SRE IA `CONCLUÍDO (100% TESTES OK)` & Acessos Clicáveis nos Cards
+Todos os **6 jobs da pipeline** aprovados (`Inspeção` ➔ `Terraform Plan & IA` ➔ `Deploy em Ondas` ➔ `Rollout` ➔ `Testes E2E` ➔ `Parecer Final IA`). Assim que os testes passam, cada card implantado exibe seu status `1/1 Ready`, o link clicável direto (`↗ 172.18.0.2:31024`) com bolinha verde `ONLINE`, botão `🔑 admin` / `Acesso`, e o contador no botão **`Acessos`** do Header.
+
+![Pipeline SRE IA Concluída com Acessos nos Cards](./docs/images/11-pipeline-ia-concluida-acessos-cards.png)
+
+### 3. Agente Especialista IA em Streaming ao Vivo & Detecção Cross-Stack (Canais Rocket.Chat + Métricas RabbitMQ)
+Acompanhe o **stream de tokens em tempo real** do modelo local Ollama (`qwen38-davidau-iq2m`), as 5 etapas da análise, a ordem topológica de instalação e as detecções cross-stack — como a coleta automática de métricas do `rabbitmq-broker` na porta `:15692` pelo Prometheus e a criação automática dos canais `#alertas-criticos` e `#alertas-warning` + Incoming Webhooks no Rocket.Chat.
+
+![Popup Avaliação IA com Stream ao Vivo de Tokens](./docs/images/06-popup-ia-streaming-tokens.png)
+
+![Popup Avaliação IA Cross-Stack - RabbitMQ e Canais Rocket.Chat](./docs/images/13-popup-ia-cross-stack-canais-rabbitmq.png)
+
+### 4. Auditoria Completa Gravada no Cluster (`namespace: sandbox-audit`)
+Toda execução é salva automaticamente em `ConfigMaps` no cluster (`sandbox-audit`) + espelho JSON local, com abas **Resumo & Decisão IA** (incluindo comando `kubectl get cm` copiável), **Antes vs Depois** (snapshot `0 ➔ 5 recursos` + saída real do `kubectl apply`), **Validações & Testes (`O quê / Como / Por quê`)**, **Logs & JSON** e exportação `.json` / `.txt`.
+
+![Auditoria no Cluster - Resumo e Decisão IA](./docs/images/14-auditoria-resumo-decisao-ia.png)
+
+![Auditoria no Cluster - Antes vs Depois](./docs/images/15-auditoria-antes-vs-depois.png)
+
+### 5. Terminal `kubectl` Embarcado no Rodapé
+Execute comandos `kubectl`, `kind` e `ollama` direto da interface com `Auto --context` travado no cluster ativo e atalhos rápidos (`get pods -A`, `get svc -A`, `get nodes`, `get ns`, `audits`, `events`, `ollama list`).
+
+![Terminal kubectl Embarcado no Rodapé](./docs/images/17-terminal-kubectl-embarcado.png)
 
 ---
 
@@ -92,7 +125,8 @@ k8s-visual-sandbox/
 │       ├── aiPipeline.js                  # Motor SRE IA, Terraform Plan, Typos, Ondas e Testes E2E
 │       └── auditService.js                # Gravação e consulta de auditoria (sandbox-audit + JSON)
 ├── docs/
-│   └── TUTORIAL.md                        # Guia passo a passo completo de criação e uso
+│   ├── TUTORIAL.md                        # Guia passo a passo completo (ilustrado com 17 capturas)
+│   └── images/                            # Capturas de tela HD da plataforma
 ├── observability-stack/                   # Manifestos YAML de referência da stack base
 ├── start.sh                               # Script de inicialização automática (install + dev)
 ├── Dockerfile & docker-compose.yml        # Suporte opcional para containerização
