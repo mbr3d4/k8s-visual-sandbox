@@ -1847,7 +1847,7 @@ export class AiPipelineService {
   }
 
   // Run live integration tests against all deployed stacks in the cluster (with retry & backoff for cold starts)
-  async runIntegrationTests(clusterName, log) {
+  async runIntegrationTests(clusterName, log, { nodes = [], edges = [] } = {}) {
     const context = `kind-${clusterName}`;
     const checks = [];
 
@@ -2292,6 +2292,124 @@ export class AiPipelineService {
             passed: false,
             details: err.message
           });
+        }
+      }
+    }
+
+    // 8. Visual Graph <-> Real Cluster Parity Check (ensure every live cluster link & RabbitMQ entity is reflected in the canvas)
+    if (Array.isArray(nodes) && nodes.length > 0) {
+      log('info', 'Validando paridade entre o grafo visual do canvas e as integrações reais do cluster...');
+      const findNode = pred => nodes.find(n => pred(n.data || {}));
+      const hasEdgeBetween = (idA, idB) =>
+        Boolean(
+          idA &&
+            idB &&
+            (edges || []).some(
+              e => (e.source === idA && e.target === idB) || (e.source === idB && e.target === idA)
+            )
+        );
+
+      const missingVisualLinks = [];
+      const verifiedVisualLinks = [];
+
+      const promNode = findNode(d => d.type === 'deployment' && (d.name || '').toLowerCase().includes('prometheus'));
+      const grafNode = findNode(d => d.type === 'deployment' && (d.name || '').toLowerCase().includes('grafana'));
+      const amNode = findNode(d => d.type === 'deployment' && (d.name || '').toLowerCase().includes('alertmanager'));
+      const rcNode = findNode(d => d.type === 'deployment' && (d.appKind === 'rocketchat' || (d.name || '').toLowerCase().includes('rocketchat')));
+      const mongoNode = findNode(d => d.type === 'deployment' && (d.appKind === 'mongodb' || (d.name || '').toLowerCase().includes('mongo')));
+      const rcWhNode = findNode(d => d.type === 'rocketchat-webhook');
+      const rmqNode = findNode(d => d.type === 'rabbitmq-broker');
+
+      // Check real prometheus.yml targets in cluster
+      const promCm = (resources.items || []).find(
+        i => i.kind === 'ConfigMap' && (i.name || '').toLowerCase().includes('prometheus') && i.data?.['prometheus.yml']
+      );
+      if (promCm && promNode) {
+        const rawProm = String(promCm.data['prometheus.yml']);
+        if (rawProm.includes(':15692') && rmqDep && rmqNode) {
+          if (hasEdgeBetween(promNode.id, rmqNode.id)) {
+            verifiedVisualLinks.push('Prometheus ↔ RabbitMQ (:15692)');
+          } else {
+            missingVisualLinks.push('Ligação visual ausente: Prometheus ➔ RabbitMQ Broker (scrape :15692 ativo no cluster)');
+          }
+        }
+        if (amDep && amNode) {
+          if (hasEdgeBetween(promNode.id, amNode.id)) {
+            verifiedVisualLinks.push('Prometheus ↔ Alertmanager (:9093)');
+          } else {
+            missingVisualLinks.push('Ligação visual ausente: Prometheus ➔ Alertmanager (:9093)');
+          }
+        }
+      }
+
+      if (grafDep && promDep && grafNode && promNode) {
+        if (hasEdgeBetween(grafNode.id, promNode.id)) {
+          verifiedVisualLinks.push('Grafana ↔ Prometheus (PromQL)');
+        } else {
+          missingVisualLinks.push('Ligação visual ausente: Grafana ➔ Prometheus (datasource ativo)');
+        }
+      }
+
+      if (rcDep && mongoDep && rcNode && mongoNode) {
+        if (hasEdgeBetween(rcNode.id, mongoNode.id)) {
+          verifiedVisualLinks.push('Rocket.Chat ↔ MongoDB (rs0)');
+        } else {
+          missingVisualLinks.push('Ligação visual ausente: Rocket.Chat ➔ MongoDB (MONGO_URL)');
+        }
+      }
+
+      if (amDep && rcDep && amNode && rcNode) {
+        const amLinked = hasEdgeBetween(amNode.id, rcNode.id) || (rcWhNode && hasEdgeBetween(amNode.id, rcWhNode.id) && hasEdgeBetween(rcWhNode.id, rcNode.id));
+        if (amLinked) {
+          verifiedVisualLinks.push('Alertmanager ↔ Rocket.Chat (webhooks)');
+        } else {
+          missingVisualLinks.push('Ligação visual ausente: Alertmanager ➔ Rocket.Chat / Webhook');
+        }
+      }
+
+      // Check RabbitMQ definitions parity (vhosts, users, exchanges, queues, policies cards present)
+      const rmqDefsCm = (resources.items || []).find(
+        i => i.kind === 'ConfigMap' && i.labels?.['rabbitmq.io/definitions'] === 'true' && i.data?.['definitions.json']
+      );
+      if (rmqDefsCm) {
+        try {
+          const defs = JSON.parse(rmqDefsCm.data['definitions.json']);
+          const hasExtraUsers = (defs.users || []).some(u => u.name && u.name !== 'admin' && u.name !== 'guest');
+          if (hasExtraUsers && !findNode(d => d.type === 'rabbitmq-user')) {
+            missingVisualLinks.push('Card ausente no grafo visual: rabbitmq-users (usuários existem no cluster)');
+          } else if (hasExtraUsers) {
+            verifiedVisualLinks.push('RabbitMQ Users sincronizado');
+          }
+          if ((defs.vhosts || []).some(v => v.name !== '/') && !findNode(d => d.type === 'rabbitmq-vhost')) {
+            missingVisualLinks.push('Card ausente no grafo visual: rabbitmq-vhosts');
+          }
+          if ((defs.exchanges || []).length > 0 && !findNode(d => d.type === 'rabbitmq-exchange')) {
+            missingVisualLinks.push('Card ausente no grafo visual: rabbitmq-exchanges');
+          }
+          if ((defs.queues || []).length > 0 && !findNode(d => d.type === 'rabbitmq-queue')) {
+            missingVisualLinks.push('Card ausente no grafo visual: rabbitmq-queues');
+          }
+          if ((defs.policies || []).length > 0 && !findNode(d => d.type === 'rabbitmq-policy')) {
+            missingVisualLinks.push('Card ausente no grafo visual: rabbitmq-policies');
+          }
+        } catch {}
+      }
+
+      if (verifiedVisualLinks.length > 0 || missingVisualLinks.length > 0) {
+        const parityOk = missingVisualLinks.length === 0;
+        checks.push({
+          id: 'graph-cluster-parity',
+          component: 'Grafo Visual ↔ Cluster Real',
+          name: 'Paridade de Topologia e Ligações',
+          passed: parityOk,
+          details: parityOk
+            ? `${verifiedVisualLinks.length} ligação(ões) reais refletidas no grafo: ${verifiedVisualLinks.join(' | ')}.`
+            : `Divergências encontradas: ${missingVisualLinks.join('; ')}. Clique em 'Auto-Conectar' ou 'Sincronizar'.`
+        });
+        if (parityOk) {
+          log('success', `Paridade Grafo ↔ Cluster OK: ${verifiedVisualLinks.join(', ')}.`);
+        } else {
+          log('warn', `Divergência Grafo ↔ Cluster: ${missingVisualLinks.join(' | ')}`);
         }
       }
     }
@@ -2785,7 +2903,7 @@ export class AiPipelineService {
     setJob('integration-tests', 'running', 'Executando testes funcionais, métricas e mensageria...');
     log('info', '[Job: integration-tests] Iniciando bateria de testes reais dentro do cluster...');
 
-    const testChecks = await this.runIntegrationTests(targetCluster, log);
+    const testChecks = await this.runIntegrationTests(targetCluster, log, { nodes, edges });
     const passedChecks = testChecks.filter(c => c.passed).length;
     const allTestsPassed = testChecks.length > 0 && passedChecks === testChecks.length;
 

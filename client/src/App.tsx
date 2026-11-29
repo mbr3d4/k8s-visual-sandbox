@@ -405,6 +405,24 @@ export const AppContent: React.FC = () => {
               }
 
               const extraUsers = (defs.users || []).filter((u: any) => u.name && u.name !== 'admin' && u.name !== 'guest');
+              // Try to decode real passwords from companion RabbitMQ credentials Secret if present
+              const secretUsersMap = new Map<string, any>();
+              const rmqCredSecret = items.find(
+                (s: any) =>
+                  s.kind === 'Secret' &&
+                  s.namespace === ns &&
+                  (s.name || '').toLowerCase().includes('rabbit') &&
+                  s.data?.RABBITMQ_EXTRA_USERS_JSON
+              );
+              if (rmqCredSecret?.data?.RABBITMQ_EXTRA_USERS_JSON) {
+                try {
+                  const decoded = atob(rmqCredSecret.data.RABBITMQ_EXTRA_USERS_JSON);
+                  (JSON.parse(decoded) || []).forEach((su: any) => {
+                    if (su.username) secretUsersMap.set(su.username, su);
+                  });
+                } catch {}
+              }
+
               if (extraUsers.length > 0) {
                 rabbitTopologyNodes.push({
                   id: `k8s-rmq-users-${ns}`,
@@ -419,19 +437,22 @@ export const AppContent: React.FC = () => {
                       const tagsStr = Array.isArray(u.tags) ? u.tags.join(',') : String(u.tags || '');
                       const userPerms = (defs.permissions || []).filter((p: any) => p.user === u.name);
                       const vhosts = userPerms.map((p: any) => p.vhost).filter(Boolean);
-                      const role = tagsStr.includes('administrator')
-                        ? 'administrator'
-                        : tagsStr.includes('monitoring')
-                        ? 'monitoring'
-                        : tagsStr.includes('policymaker')
-                        ? 'policymaker'
-                        : tagsStr.includes('management')
-                        ? 'management'
-                        : 'app';
+                      const secretMeta = secretUsersMap.get(u.name);
+                      const role = secretMeta?.role || (
+                        tagsStr.includes('administrator')
+                          ? 'administrator'
+                          : tagsStr.includes('monitoring')
+                          ? 'monitoring'
+                          : tagsStr.includes('policymaker')
+                          ? 'policymaker'
+                          : tagsStr.includes('management')
+                          ? 'management'
+                          : 'app'
+                      );
                       return {
                         id: `u-sync-${idx}`,
                         username: u.name,
-                        password: '••••••••',
+                        password: secretMeta?.password || '••••••••',
                         role,
                         tags: tagsStr,
                         vhosts: vhosts.length > 0 ? vhosts : ['/'],
@@ -564,12 +585,43 @@ export const AppContent: React.FC = () => {
           }
         });
 
-        // Convert grouped items into positioned ReactFlow nodes
+        // Convert grouped items into positioned ReactFlow nodes sorted cleanly by stack/namespace
+        // Order: chatops (mongodb -> rocketchat) -> monitoring (alertmanager -> prometheus -> grafana) -> messaging (rabbitmq-broker) -> others
+        const getGroupSortRank = (g: { key: string; namespace: string }): [number, number, string] => {
+          const ns = (g.namespace || 'default').toLowerCase();
+          const key = g.key.toLowerCase();
+          const nsRank =
+            ns === 'chatops' ? 1 : ns === 'monitoring' ? 2 : ns === 'messaging' ? 3 : 4;
+          const compRank =
+            key.includes('mongo')
+              ? 1
+              : key.includes('rocketchat')
+              ? 2
+              : key.includes('alertmanager')
+              ? 1
+              : key.includes('prometheus')
+              ? 2
+              : key.includes('grafana')
+              ? 3
+              : key.includes('rabbit')
+              ? 1
+              : 5;
+          return [nsRank, compRank, key];
+        };
+
+        const sortedGroups = Array.from(groups.values()).sort((a, b) => {
+          const [an, ac, ak] = getGroupSortRank(a);
+          const [bn, bc, bk] = getGroupSortRank(b);
+          if (an !== bn) return an - bn;
+          if (ac !== bc) return ac - bc;
+          return ak.localeCompare(bk);
+        });
+
         let colIndex = 0;
         const startX = 380;
         const colSpacing = 320;
 
-        Array.from(groups.values()).forEach(group => {
+        sortedGroups.forEach(group => {
           const colX = startX + colIndex * colSpacing;
 
           // Row 1: ConfigMaps, Secrets, Rules, Webhooks
@@ -818,28 +870,33 @@ export const AppContent: React.FC = () => {
           colIndex++;
         });
 
-        // Position reconstructed RabbitMQ topology cards cleanly in columns after regular resources
+        // Position reconstructed RabbitMQ topology cards cleanly in columns right next to rabbitmq-broker
         if (rabbitTopologyNodes.length > 0) {
           const baseX = startX + colIndex * colSpacing;
+          const users = rabbitTopologyNodes.filter(n => n.data.type === 'rabbitmq-user');
           const vhosts = rabbitTopologyNodes.filter(n => n.data.type === 'rabbitmq-vhost');
           const policies = rabbitTopologyNodes.filter(n => n.data.type === 'rabbitmq-policy');
           const exchanges = rabbitTopologyNodes.filter(n => n.data.type === 'rabbitmq-exchange');
           const queues = rabbitTopologyNodes.filter(n => n.data.type === 'rabbitmq-queue');
 
+          users.forEach((n, i) => {
+            n.position = { x: baseX, y: -140 - i * 210 };
+            newNodes.push(n);
+          });
           vhosts.forEach((n, i) => {
-            n.position = { x: baseX, y: 100 + i * 220 };
+            n.position = { x: baseX, y: 120 + i * 220 };
             newNodes.push(n);
           });
           policies.forEach((n, i) => {
-            n.position = { x: baseX, y: 360 + i * 220 };
+            n.position = { x: baseX, y: 380 + i * 220 };
             newNodes.push(n);
           });
           exchanges.forEach((n, i) => {
-            n.position = { x: baseX + 320, y: 80 + i * 240 };
+            n.position = { x: baseX + 330, y: 120 + i * 240 };
             newNodes.push(n);
           });
           queues.forEach((n, i) => {
-            n.position = { x: baseX + 640, y: 80 + i * 240 };
+            n.position = { x: baseX + 660, y: 120 + i * 240 };
             newNodes.push(n);
           });
         }

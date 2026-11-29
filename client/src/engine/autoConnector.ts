@@ -104,7 +104,7 @@ export function generateSmartEdges(nodes: Node[]): Edge[] {
     }
   });
 
-  // 3. Semantic Observability Interconnections
+  // 3. Semantic Observability Interconnections (aligned with compiled prometheus.yml, alertmanager.yml & grafana-datasources)
   const prometheus = deployments.find(d => (d.data.name || '').toLowerCase().includes('prometheus'));
   const grafana = deployments.find(d => (d.data.name || '').toLowerCase().includes('grafana'));
   const alertmanager = deployments.find(d => (d.data.name || '').toLowerCase().includes('alertmanager'));
@@ -112,25 +112,42 @@ export function generateSmartEdges(nodes: Node[]): Edge[] {
   const recRules = nodes.filter(n => n.data.type === 'recordingrule');
 
   if (grafana && prometheus) {
-    addEdgeSafe(grafana.id, prometheus.id, 'network-out', 'network-in', '#38bdf8', true);
+    addEdgeSafe(grafana.id, prometheus.id, 'network-out', 'network-in', '#38bdf8', true, 'PromQL :9090');
   }
 
   if (prometheus && alertmanager) {
-    addEdgeSafe(prometheus.id, alertmanager.id, 'network-out', 'network-in', '#38bdf8', true);
+    addEdgeSafe(prometheus.id, alertmanager.id, 'network-out', 'network-in', '#f59e0b', true, 'alerts :9093');
   }
+
+  // Collect real alert channels declared in PrometheusRule multi-group cards
+  const alertChannels = Array.from(
+    new Set(
+      promRules.flatMap(rule => {
+        const groups = Array.isArray(rule.data.ruleGroups) && rule.data.ruleGroups.length > 0
+          ? rule.data.ruleGroups
+          : rule.data.channel
+          ? [{ rules: [{ channel: rule.data.channel }] }]
+          : [];
+        return groups.flatMap((g: any) =>
+          (g.rules || []).map((r: any) => (r.channel || '').trim()).filter(Boolean)
+        );
+      })
+    )
+  );
 
   promRules.forEach(rule => {
     if (prometheus) {
-      addEdgeSafe(rule.id, prometheus.id, 'config-out', 'config-in', '#f43f5e', true);
+      addEdgeSafe(rule.id, prometheus.id, 'config-out', 'config-in', '#f43f5e', true, 'alert rules');
     }
     if (alertmanager) {
-      addEdgeSafe(rule.id, alertmanager.id, 'network-out', 'network-in', '#fb7185', true);
+      const chLabel = alertChannels.length > 0 ? alertChannels.slice(0, 2).join(', ') + (alertChannels.length > 2 ? ` +${alertChannels.length - 2}` : '') : 'routes';
+      addEdgeSafe(rule.id, alertmanager.id, 'network-out', 'network-in', '#fb7185', true, chLabel);
     }
   });
 
   recRules.forEach(rule => {
     if (prometheus) {
-      addEdgeSafe(rule.id, prometheus.id, 'config-out', 'config-in', '#f59e0b', true);
+      addEdgeSafe(rule.id, prometheus.id, 'config-out', 'config-in', '#f59e0b', true, 'record rules');
     }
   });
 
@@ -144,21 +161,23 @@ export function generateSmartEdges(nodes: Node[]): Edge[] {
   const rcWebhooks = nodes.filter(n => n.data.type === 'rocketchat-webhook');
 
   if (rocketchat && mongodb) {
-    addEdgeSafe(rocketchat.id, mongodb.id, 'network-out', 'network-in', '#10b981', true, 'MONGO_URL');
+    addEdgeSafe(rocketchat.id, mongodb.id, 'network-out', 'network-in', '#10b981', true, 'MONGO_URL (rs0)');
   }
 
   rcWebhooks.forEach(wh => {
     if (rocketchat) {
-      addEdgeSafe(wh.id, rocketchat.id, 'network-out', 'network-in', '#fb7185', true, wh.data.channel || '#alerts');
+      const whChannels = alertChannels.length > 0 ? alertChannels.slice(0, 2).join(', ') : wh.data.channel || '#alerts';
+      addEdgeSafe(wh.id, rocketchat.id, 'network-out', 'network-in', '#fb7185', true, whChannels);
     }
     if (alertmanager) {
       addEdgeSafe(alertmanager.id, wh.id, 'network-out', 'network-in', '#f43f5e', true, 'webhook');
     }
   });
 
-  // Direct Alertmanager -> Rocket.Chat if there is no explicit webhook node
+  // Direct Alertmanager -> Rocket.Chat if there is no explicit webhook node (or when multi-channel alert rules route directly to Rocket.Chat hooks)
   if (alertmanager && rocketchat && rcWebhooks.length === 0) {
-    addEdgeSafe(alertmanager.id, rocketchat.id, 'network-out', 'network-in', '#f43f5e', true, 'alerts');
+    const chLabel = alertChannels.length > 0 ? alertChannels.slice(0, 2).join(', ') : 'alerts';
+    addEdgeSafe(alertmanager.id, rocketchat.id, 'network-out', 'network-in', '#f43f5e', true, chLabel);
   }
 
   // 5. Semantic Messaging (RabbitMQ Broker, VHosts, Users, Exchanges, Queues, Policies)
@@ -168,6 +187,48 @@ export function generateSmartEdges(nodes: Node[]): Edge[] {
   const rabbitExchanges = nodes.filter(n => n.data.type === 'rabbitmq-exchange');
   const rabbitQueues = nodes.filter(n => n.data.type === 'rabbitmq-queue');
   const rabbitPolicies = nodes.filter(n => n.data.type === 'rabbitmq-policy');
+
+  // 5a. Cross-Stack Observability <-> Messaging: Prometheus scraping RabbitMQ (:15692) & any live targets in prometheus.yml!
+  if (prometheus) {
+    rabbitBrokers.forEach(broker => {
+      addEdgeSafe(prometheus.id, broker.id, 'network-out', 'network-in', '#f97316', true, 'scrape :15692');
+    });
+
+    // Also parse real prometheus.yml scrape_configs from synced/configured prometheus-config ConfigMap
+    const promCfgCm = configMaps.find(
+      cm => (cm.data.name || '').toLowerCase().includes('prometheus') && cm.data.keys?.['prometheus.yml']
+    );
+    if (promCfgCm?.data?.keys?.['prometheus.yml']) {
+      const rawPromYml = String(promCfgCm.data.keys['prometheus.yml']);
+      const targetRegex = /([a-z0-9-]+)\.([a-z0-9-]+)\.svc\.cluster\.local:(\d+)/gi;
+      let match: RegExpExecArray | null;
+      while ((match = targetRegex.exec(rawPromYml)) !== null) {
+        const [, svcName, svcNs, portStr] = match;
+        const targetWorkload = nodes.find(
+          n =>
+            (n.data.type === 'deployment' || n.data.type === 'rabbitmq-broker' || n.data.type === 'statefulset') &&
+            (n.data.namespace || 'default').toLowerCase() === svcNs.toLowerCase() &&
+            (n.data.name || '').toLowerCase() === svcName.toLowerCase()
+        );
+        if (targetWorkload && targetWorkload.id !== prometheus.id) {
+          // Skip duplicating already-wired alertmanager/grafana edges if direction already represents them cleanly
+          const isAm = alertmanager && targetWorkload.id === alertmanager.id;
+          const isGraf = grafana && targetWorkload.id === grafana.id;
+          if (!isAm && !isGraf) {
+            addEdgeSafe(
+              prometheus.id,
+              targetWorkload.id,
+              'network-out',
+              'network-in',
+              '#f97316',
+              true,
+              `scrape :${portStr}`
+            );
+          }
+        }
+      }
+    }
+  }
 
   rabbitBrokers.forEach(broker => {
     const brokerName = (broker.data.name || '').toLowerCase();
@@ -477,6 +538,42 @@ export function findSuggestionsForNode(
         reason: `Vincular o Grafana para consultar métricas do Prometheus na porta 9090.`,
         type: 'observability',
         color: '#38bdf8'
+      });
+    }
+
+    allNodes
+      .filter(n => n.data.type === 'rabbitmq-broker')
+      .forEach(broker => {
+        if (!isConnected(node.id, broker.id)) {
+          suggestions.push({
+            sourceId: node.id,
+            sourceName: node.data.name,
+            targetId: broker.id,
+            targetName: broker.data.name,
+            sourceHandle: 'network-out',
+            targetHandle: 'network-in',
+            reason: `Conectar Prometheus ao RabbitMQ Broker para scraping de métricas na porta 15692 (rabbitmq_prometheus).`,
+            type: 'observability',
+            color: '#f97316'
+          });
+        }
+      });
+  }
+
+  // RabbitMQ Broker -> Prometheus (reverse suggestion)
+  if (nodeType === 'rabbitmq-broker') {
+    const prom = allNodes.find(n => (n.data.name || '').toLowerCase().includes('prometheus') && n.data.type === 'deployment');
+    if (prom && !isConnected(prom.id, node.id)) {
+      suggestions.push({
+        sourceId: prom.id,
+        sourceName: prom.data.name,
+        targetId: node.id,
+        targetName: node.data.name,
+        sourceHandle: 'network-out',
+        targetHandle: 'network-in',
+        reason: `Expor métricas do RabbitMQ (:15692) para coleta automática pelo Prometheus.`,
+        type: 'observability',
+        color: '#f97316'
       });
     }
   }
