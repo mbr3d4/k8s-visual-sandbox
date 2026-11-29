@@ -2,7 +2,7 @@
 
 Plataforma visual interativa para projetar, validar, implantar, testar e auditar arquiteturas **Kubernetes** reais em clusters locais **Kind** — com **Agente SRE IA embarcado (LangChain + Ollama local)**, **Terraform-style Plan**, **Testes E2E automatizados**, **Auditoria gravada no cluster** e **Central de Acessos com credenciais e túneis `localhost`**.
 
-> 📖 **Quer um passo a passo prático e ilustrado de ponta a ponta (com 17 capturas de tela)?** Leia o [**Tutorial Completo (docs/TUTORIAL.md)**](./docs/TUTORIAL.md).
+> 📖 **Quer um passo a passo prático e ilustrado de ponta a ponta (com 18 capturas de tela)?** Leia o [**Tutorial Completo (docs/TUTORIAL.md)**](./docs/TUTORIAL.md).
 
 ---
 
@@ -18,21 +18,26 @@ Todos os **6 jobs da pipeline** aprovados (`Inspeção` ➔ `Terraform Plan & IA
 
 ![Pipeline SRE IA Concluída com Acessos nos Cards](./docs/images/11-pipeline-ia-concluida-acessos-cards.png)
 
-### 3. Agente Especialista IA em Streaming ao Vivo & Detecção Cross-Stack (Canais Rocket.Chat + Métricas RabbitMQ)
+### 3. Central de Acessos, URLs, Credenciais (com Olhinho `👁`) & Túneis `localhost`
+Descubra em tempo real todos os serviços online do cluster (`Alertmanager`, `Grafana`, `Prometheus`, `RabbitMQ Management` com usuários `admin`, `app` e `monitoring`, `Rocket.Chat` + webhooks e `MongoDB`), com botão **`Abrir ↗`**, senhas protegidas por **olhinho (`👁`)**, atalhos rápidos (`/targets`, `/explore`), **`Copiar Resumo`** em Markdown e botão 1-clique **`Túnel localhost:<porta>`**.
+
+![Central de Acessos, URLs e Credenciais](./docs/images/18-central-acessos-urls-credenciais.png)
+
+### 4. Agente Especialista IA em Streaming ao Vivo & Detecção Cross-Stack (Canais Rocket.Chat + Métricas RabbitMQ)
 Acompanhe o **stream de tokens em tempo real** do modelo local Ollama (`qwen38-davidau-iq2m`), as 5 etapas da análise, a ordem topológica de instalação e as detecções cross-stack — como a coleta automática de métricas do `rabbitmq-broker` na porta `:15692` pelo Prometheus e a criação automática dos canais `#alertas-criticos` e `#alertas-warning` + Incoming Webhooks no Rocket.Chat.
 
 ![Popup Avaliação IA com Stream ao Vivo de Tokens](./docs/images/06-popup-ia-streaming-tokens.png)
 
 ![Popup Avaliação IA Cross-Stack - RabbitMQ e Canais Rocket.Chat](./docs/images/13-popup-ia-cross-stack-canais-rabbitmq.png)
 
-### 4. Auditoria Completa Gravada no Cluster (`namespace: sandbox-audit`)
+### 5. Auditoria Completa Gravada no Cluster (`namespace: sandbox-audit`)
 Toda execução é salva automaticamente em `ConfigMaps` no cluster (`sandbox-audit`) + espelho JSON local, com abas **Resumo & Decisão IA** (incluindo comando `kubectl get cm` copiável), **Antes vs Depois** (snapshot `0 ➔ 5 recursos` + saída real do `kubectl apply`), **Validações & Testes (`O quê / Como / Por quê`)**, **Logs & JSON** e exportação `.json` / `.txt`.
 
 ![Auditoria no Cluster - Resumo e Decisão IA](./docs/images/14-auditoria-resumo-decisao-ia.png)
 
 ![Auditoria no Cluster - Antes vs Depois](./docs/images/15-auditoria-antes-vs-depois.png)
 
-### 5. Terminal `kubectl` Embarcado no Rodapé
+### 6. Terminal `kubectl` Embarcado no Rodapé
 Execute comandos `kubectl`, `kind` e `ollama` direto da interface com `Auto --context` travado no cluster ativo e atalhos rápidos (`get pods -A`, `get svc -A`, `get nodes`, `get ns`, `audits`, `events`, `ollama list`).
 
 ![Terminal kubectl Embarcado no Rodapé](./docs/images/17-terminal-kubectl-embarcado.png)
@@ -125,7 +130,7 @@ k8s-visual-sandbox/
 │       ├── aiPipeline.js                  # Motor SRE IA, Terraform Plan, Typos, Ondas e Testes E2E
 │       └── auditService.js                # Gravação e consulta de auditoria (sandbox-audit + JSON)
 ├── docs/
-│   ├── TUTORIAL.md                        # Guia passo a passo completo (ilustrado com 17 capturas)
+│   ├── TUTORIAL.md                        # Guia passo a passo completo (ilustrado com 18 capturas)
 │   └── images/                            # Capturas de tela HD da plataforma
 ├── observability-stack/                   # Manifestos YAML de referência da stack base
 ├── start.sh                               # Script de inicialização automática (install + dev)

@@ -169,6 +169,8 @@ Você pode acessar seus serviços e credenciais de **4 formas**:
 3. **Inspector lateral**: bloco **Acesso & Credenciais Ativas** no topo das propriedades do card selecionado.
 4. **Final da Pipeline IA**: lista rápida exibida automaticamente após aprovação (`PASSED`).
 
+![Central de Acessos, URLs e Credenciais no Cluster](./images/18-central-acessos-urls-credenciais.png)
+
 ---
 
 ## 8. Auditoria Persistida no Cluster (`namespace: sandbox-audit`)
