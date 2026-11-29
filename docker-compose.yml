@@ -1,0 +1,21 @@
+version: '3.8'
+
+services:
+  k8s-visual-sandbox:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: k8s-visual-sandbox
+    restart: unless-stopped
+    ports:
+      - "4000:4000"
+    volumes:
+      # Monta o socket do Docker do host para que o container possa criar e gerenciar clusters Kind
+      - /var/run/docker.sock:/var/run/docker.sock
+      # Persistência das topologias salvas
+      - ./data:/app/server/data
+    environment:
+      - PORT=4000
+      - NODE_ENV=production
+    # Em Linux, network_mode: host permite comunicação direta com a rede dos clusters Kind
+    network_mode: host

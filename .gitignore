@@ -1,0 +1,21 @@
+# Dependencies
+node_modules/
+
+# Build outputs
+client/dist/
+dist/
+
+# Environment secrets (use .env.example as template)
+.env
+server/.env
+client/.env
+*.local
+
+# Runtime local data & audit mirrors
+server/data/
+
+# Logs & OS artifacts
+*.log
+npm-debug.log*
+.DS_Store
+*.tar.gz

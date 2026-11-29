@@ -1,0 +1,503 @@
+import { Node, Edge } from 'reactflow';
+
+export interface ConnectionSuggestion {
+  sourceId: string;
+  sourceName: string;
+  targetId: string;
+  targetName: string;
+  sourceHandle: string;
+  targetHandle: string;
+  reason: string;
+  type: 'config' | 'network' | 'observability' | 'infra' | 'chatops' | 'messaging';
+  color: string;
+}
+
+export function generateSmartEdges(nodes: Node[]): Edge[] {
+  const edges: Edge[] = [];
+  const edgeSet = new Set<string>();
+
+  const addEdgeSafe = (
+    source: string,
+    target: string,
+    sourceHandle: string,
+    targetHandle: string,
+    color: string,
+    animated = true,
+    label?: string
+  ) => {
+    if (source === target) return;
+    const key = `${source}:${target}:${sourceHandle}:${targetHandle}`;
+    if (edgeSet.has(key)) return;
+    edgeSet.add(key);
+
+    edges.push({
+      id: `e-${source}-${target}-${Date.now().toString(36)}-${Math.random().toString(36).substr(2, 4)}`,
+      source,
+      target,
+      sourceHandle,
+      targetHandle,
+      animated,
+      ...(label
+        ? {
+            label,
+            labelStyle: { fill: '#e2e8f0', fontSize: 10, fontFamily: 'monospace', fontWeight: 600 },
+            labelBgStyle: { fill: '#0b1622', fillOpacity: 0.9 },
+            labelBgPadding: [6, 3] as [number, number],
+            labelBgBorderRadius: 6
+          }
+        : {}),
+      style: { stroke: color, strokeWidth: 2 }
+    });
+  };
+
+  const sameNamespace = (a: Node, b: Node) =>
+    (a.data?.namespace || 'default') === (b.data?.namespace || 'default');
+
+  const deployments = nodes.filter(n => n.data.type === 'deployment');
+  const services = nodes.filter(n => n.data.type === 'service' || n.data.type === 'headless-service');
+  const configMaps = nodes.filter(n => n.data.type === 'configmap');
+  const secrets = nodes.filter(n => n.data.type === 'secret');
+  const workerNodes = nodes.find(n => n.data.type === 'worker-nodes');
+  const controlPlane = nodes.find(n => n.data.type === 'control-plane');
+
+  // 1. Control Plane <-> Worker Nodes
+  if (controlPlane && workerNodes) {
+    addEdgeSafe(controlPlane.id, workerNodes.id, 'config-out', 'config-in', '#0ea5e9', false);
+  }
+
+  // 2. Deployment <-> Service / ConfigMap / Secret / Worker Nodes
+  deployments.forEach(deploy => {
+    const depName = (deploy.data.name || '').toLowerCase();
+
+    services.forEach(svc => {
+      if (!sameNamespace(deploy, svc)) return;
+      const svcName = (svc.data.name || '').toLowerCase();
+      if (svcName === depName || svcName.includes(depName) || depName.includes(svcName)) {
+        addEdgeSafe(deploy.id, svc.id, 'network-out', 'network-in', '#a855f7', true);
+      }
+    });
+
+    configMaps.forEach(cm => {
+      if (!sameNamespace(deploy, cm)) return;
+      const cmName = (cm.data.name || '').toLowerCase();
+      if (
+        cmName.includes(depName) ||
+        depName.includes(cmName) ||
+        (depName.includes('prometheus') && cmName.includes('prometheus')) ||
+        (depName.includes('grafana') && cmName.includes('grafana')) ||
+        (depName.includes('alertmanager') && cmName.includes('alertmanager'))
+      ) {
+        addEdgeSafe(cm.id, deploy.id, 'config-out', 'config-in', '#f59e0b', true);
+      }
+    });
+
+    secrets.forEach(sec => {
+      if (!sameNamespace(deploy, sec)) return;
+      const secName = (sec.data.name || '').toLowerCase();
+      if (secName.includes(depName) || depName.includes(secName)) {
+        addEdgeSafe(sec.id, deploy.id, 'config-out', 'config-in', '#f59e0b', true);
+      }
+    });
+
+    if (workerNodes) {
+      addEdgeSafe(deploy.id, workerNodes.id, 'config-out', 'config-in', '#22c55e', false);
+    }
+  });
+
+  // 3. Semantic Observability Interconnections
+  const prometheus = deployments.find(d => (d.data.name || '').toLowerCase().includes('prometheus'));
+  const grafana = deployments.find(d => (d.data.name || '').toLowerCase().includes('grafana'));
+  const alertmanager = deployments.find(d => (d.data.name || '').toLowerCase().includes('alertmanager'));
+  const promRules = nodes.filter(n => n.data.type === 'prometheusrule');
+  const recRules = nodes.filter(n => n.data.type === 'recordingrule');
+
+  if (grafana && prometheus) {
+    addEdgeSafe(grafana.id, prometheus.id, 'network-out', 'network-in', '#38bdf8', true);
+  }
+
+  if (prometheus && alertmanager) {
+    addEdgeSafe(prometheus.id, alertmanager.id, 'network-out', 'network-in', '#38bdf8', true);
+  }
+
+  promRules.forEach(rule => {
+    if (prometheus) {
+      addEdgeSafe(rule.id, prometheus.id, 'config-out', 'config-in', '#f43f5e', true);
+    }
+    if (alertmanager) {
+      addEdgeSafe(rule.id, alertmanager.id, 'network-out', 'network-in', '#fb7185', true);
+    }
+  });
+
+  recRules.forEach(rule => {
+    if (prometheus) {
+      addEdgeSafe(rule.id, prometheus.id, 'config-out', 'config-in', '#f59e0b', true);
+    }
+  });
+
+  // 4. Semantic ChatOps (Rocket.Chat + MongoDB + Alertmanager Webhooks)
+  const rocketchat = deployments.find(
+    d => d.data.appKind === 'rocketchat' || (d.data.name || '').toLowerCase().includes('rocketchat')
+  );
+  const mongodb = deployments.find(
+    d => d.data.appKind === 'mongodb' || (d.data.name || '').toLowerCase().includes('mongo')
+  );
+  const rcWebhooks = nodes.filter(n => n.data.type === 'rocketchat-webhook');
+
+  if (rocketchat && mongodb) {
+    addEdgeSafe(rocketchat.id, mongodb.id, 'network-out', 'network-in', '#10b981', true, 'MONGO_URL');
+  }
+
+  rcWebhooks.forEach(wh => {
+    if (rocketchat) {
+      addEdgeSafe(wh.id, rocketchat.id, 'network-out', 'network-in', '#fb7185', true, wh.data.channel || '#alerts');
+    }
+    if (alertmanager) {
+      addEdgeSafe(alertmanager.id, wh.id, 'network-out', 'network-in', '#f43f5e', true, 'webhook');
+    }
+  });
+
+  // Direct Alertmanager -> Rocket.Chat if there is no explicit webhook node
+  if (alertmanager && rocketchat && rcWebhooks.length === 0) {
+    addEdgeSafe(alertmanager.id, rocketchat.id, 'network-out', 'network-in', '#f43f5e', true, 'alerts');
+  }
+
+  // 5. Semantic Messaging (RabbitMQ Broker, VHosts, Users, Exchanges, Queues, Policies)
+  const rabbitBrokers = nodes.filter(n => n.data.type === 'rabbitmq-broker');
+  const rabbitVhosts = nodes.filter(n => n.data.type === 'rabbitmq-vhost');
+  const rabbitUsers = nodes.filter(n => n.data.type === 'rabbitmq-user');
+  const rabbitExchanges = nodes.filter(n => n.data.type === 'rabbitmq-exchange');
+  const rabbitQueues = nodes.filter(n => n.data.type === 'rabbitmq-queue');
+  const rabbitPolicies = nodes.filter(n => n.data.type === 'rabbitmq-policy');
+
+  rabbitBrokers.forEach(broker => {
+    const brokerName = (broker.data.name || '').toLowerCase();
+
+    // Broker -> Worker Nodes
+    if (workerNodes) {
+      addEdgeSafe(broker.id, workerNodes.id, 'config-out', 'config-in', '#22c55e', false);
+    }
+
+    // Broker -> Matching Service
+    services.forEach(svc => {
+      if (!sameNamespace(broker, svc)) return;
+      const svcName = (svc.data.name || '').toLowerCase();
+      if (svcName === brokerName || svcName.includes('rabbit') || brokerName.includes(svcName)) {
+        addEdgeSafe(broker.id, svc.id, 'network-out', 'network-in', '#a855f7', true);
+      }
+    });
+
+    // Matching Secret / ConfigMap -> Broker
+    secrets.forEach(sec => {
+      if (!sameNamespace(broker, sec)) return;
+      if ((sec.data.name || '').toLowerCase().includes('rabbit')) {
+        addEdgeSafe(sec.id, broker.id, 'config-out', 'config-in', '#f59e0b', true);
+      }
+    });
+
+    // VHosts -> Broker
+    const nsVhosts = rabbitVhosts.filter(vh => sameNamespace(broker, vh));
+    const getVhList = (vhNode: Node): string[] =>
+      Array.isArray(vhNode.data.vhosts) && vhNode.data.vhosts.length > 0
+        ? vhNode.data.vhosts.map((v: any) => v.name || '/')
+        : [vhNode.data.vhostName || '/app'];
+
+    nsVhosts.forEach(vh => {
+      const list = getVhList(vh);
+      const label = list.length > 1 ? `${list.length} vhosts` : list[0];
+      addEdgeSafe(vh.id, broker.id, 'config-out', 'config-in', '#f97316', true, label);
+    });
+
+    // Users -> VHost (or Broker)
+    rabbitUsers
+      .filter(u => sameNamespace(broker, u))
+      .forEach(user => {
+        const userList: any[] = Array.isArray(user.data.users) && user.data.users.length > 0
+          ? user.data.users
+          : [{ vhosts: [user.data.vhost || '/'], tags: user.data.tags || 'user' }];
+        const userVhosts = new Set(userList.flatMap(u => (Array.isArray(u.vhosts) ? u.vhosts : [u.vhost || '/'])));
+        const targetVh = nsVhosts.find(vh => getVhList(vh).some(v => userVhosts.has(v))) || nsVhosts[0];
+        const label = userList.length > 1 ? `${userList.length} users` : (userList[0]?.role || userList[0]?.tags || 'user');
+        if (targetVh) {
+          addEdgeSafe(user.id, targetVh.id, 'config-out', 'config-in', '#10b981', true, label);
+        } else {
+          addEdgeSafe(user.id, broker.id, 'config-out', 'config-in', '#10b981', true, label);
+        }
+      });
+
+    // Exchanges -> VHost (or Broker)
+    const nsExchanges = rabbitExchanges.filter(ex => sameNamespace(broker, ex));
+    nsExchanges.forEach(ex => {
+      const exList: any[] = Array.isArray(ex.data.exchanges) && ex.data.exchanges.length > 0
+        ? ex.data.exchanges
+        : [{ vhost: ex.data.vhost || '/app', name: ex.data.exchangeName || ex.data.name }];
+      const exVhosts = new Set(exList.map(e => e.vhost || '/app'));
+      const targetVh = nsVhosts.find(vh => getVhList(vh).some(v => exVhosts.has(v))) || nsVhosts[0];
+      const label = exList.length > 1 ? `${exList.length} exchanges` : undefined;
+      if (targetVh) {
+        addEdgeSafe(targetVh.id, ex.id, 'network-out', 'network-in', '#fb923c', true, label);
+      } else {
+        addEdgeSafe(broker.id, ex.id, 'network-out', 'network-in', '#fb923c', true, label);
+      }
+    });
+
+    // Exchanges -> Queues (Bindings by explicit bindings[] or vhost/routing)
+    const nsQueues = rabbitQueues.filter(q => sameNamespace(broker, q));
+    nsQueues.forEach(q => {
+      const qList: any[] = Array.isArray(q.data.queues) && q.data.queues.length > 0
+        ? q.data.queues
+        : [{ name: q.data.queueName || q.data.name, vhost: q.data.vhost || '/app', routingKey: q.data.routingKey }];
+      const qVhosts = new Set(qList.map(item => item.vhost || '/app'));
+      const totalBindings = qList.reduce((acc, item) => acc + (Array.isArray(item.bindings) ? item.bindings.length : item.routingKey ? 1 : 0), 0);
+
+      const matchingExchanges = nsExchanges.filter(ex => {
+        const exList: any[] = Array.isArray(ex.data.exchanges) && ex.data.exchanges.length > 0
+          ? ex.data.exchanges
+          : [{ vhost: ex.data.vhost || '/app', name: ex.data.exchangeName || ex.data.name }];
+        return exList.some(e => qVhosts.has(e.vhost || '/app'));
+      });
+
+      if (matchingExchanges.length === 0) {
+        const targetVh = nsVhosts.find(vh => getVhList(vh).some(v => qVhosts.has(v))) || nsVhosts[0];
+        addEdgeSafe((targetVh || broker).id, q.id, 'network-out', 'network-in', '#06b6d4', true);
+      } else {
+        matchingExchanges.forEach(ex => {
+          const label = totalBindings > 1 ? `${totalBindings} bindings` : (qList[0]?.bindings?.[0]?.routingKey || qList[0]?.routingKey || '#');
+          addEdgeSafe(ex.id, q.id, 'network-out', 'network-in', '#22d3ee', true, label);
+        });
+      }
+    });
+
+    // Policies -> VHost / matching Queues
+    rabbitPolicies
+      .filter(p => sameNamespace(broker, p))
+      .forEach(policy => {
+        const polList: any[] = Array.isArray(policy.data.policies) && policy.data.policies.length > 0
+          ? policy.data.policies
+          : [{ vhost: policy.data.vhost || '/app', pattern: policy.data.pattern || '' }];
+        const pVhosts = new Set(polList.map(pl => pl.vhost || '/app'));
+        const targetVh = nsVhosts.find(vh => getVhList(vh).some(v => pVhosts.has(v))) || nsVhosts[0];
+        const label = polList.length > 1 ? `${polList.length} policies` : 'policy';
+        if (targetVh) {
+          addEdgeSafe(policy.id, targetVh.id, 'config-out', 'config-in', '#f43f5e', true, label);
+        } else {
+          addEdgeSafe(policy.id, broker.id, 'config-out', 'config-in', '#f43f5e', true, label);
+        }
+
+        // Visually connect policy card to queues card if any policy regex matches any queue
+        nsQueues.forEach(q => {
+          const qItems: any[] = Array.isArray(q.data.queues) && q.data.queues.length > 0
+            ? q.data.queues
+            : [{ name: q.data.queueName || q.data.name || '', vhost: q.data.vhost || '/app' }];
+          const matched = polList.some(pl => {
+            if (!pl.pattern) return false;
+            try {
+              const rx = new RegExp(pl.pattern);
+              return qItems.some(qi => (qi.vhost || '/app') === (pl.vhost || '/app') && rx.test(qi.name || ''));
+            } catch {
+              return false;
+            }
+          });
+          if (matched) {
+            addEdgeSafe(policy.id, q.id, 'config-out', 'config-in', '#fb7185', false);
+          }
+        });
+      });
+  });
+
+  return edges;
+}
+
+export function findSuggestionsForNode(
+  node: Node,
+  allNodes: Node[],
+  existingEdges: Edge[]
+): ConnectionSuggestion[] {
+  const suggestions: ConnectionSuggestion[] = [];
+  const nodeName = (node.data.name || '').toLowerCase();
+  const nodeType = node.data.type;
+
+  const isConnected = (idA: string, idB: string) => {
+    return existingEdges.some(
+      e => (e.source === idA && e.target === idB) || (e.source === idB && e.target === idA)
+    );
+  };
+
+  // Service -> Deployment / RabbitMQ Broker
+  if (nodeType === 'service' || nodeType === 'headless-service') {
+    allNodes
+      .filter(n => n.data.type === 'deployment' || n.data.type === 'rabbitmq-broker')
+      .forEach(dep => {
+        const depName = (dep.data.name || '').toLowerCase();
+        if (
+          (depName === nodeName || depName.includes(nodeName) || nodeName.includes(depName)) &&
+          !isConnected(node.id, dep.id)
+        ) {
+          suggestions.push({
+            sourceId: dep.id,
+            sourceName: dep.data.name,
+            targetId: node.id,
+            targetName: node.data.name,
+            sourceHandle: 'network-out',
+            targetHandle: 'network-in',
+            reason: `O Service '${node.data.name}' pode expor os pods de '${dep.data.name}'.`,
+            type: 'network',
+            color: '#a855f7'
+          });
+        }
+      });
+  }
+
+  // ConfigMap / Secret -> Deployment / RabbitMQ Broker
+  if (nodeType === 'configmap' || nodeType === 'secret') {
+    allNodes
+      .filter(n => n.data.type === 'deployment' || n.data.type === 'rabbitmq-broker')
+      .forEach(dep => {
+        const depName = (dep.data.name || '').toLowerCase();
+        if ((nodeName.includes(depName) || depName.includes(nodeName)) && !isConnected(node.id, dep.id)) {
+          suggestions.push({
+            sourceId: node.id,
+            sourceName: node.data.name,
+            targetId: dep.id,
+            targetName: dep.data.name,
+            sourceHandle: 'config-out',
+            targetHandle: 'config-in',
+            reason: `Injetar configurações de '${node.data.name}' em '${dep.data.name}'.`,
+            type: 'config',
+            color: '#f59e0b'
+          });
+        }
+      });
+  }
+
+  // Alertmanager -> Rocket.Chat Webhook / Rocket.Chat
+  if (nodeName.includes('alertmanager') && nodeType === 'deployment') {
+    const wh = allNodes.find(n => n.data.type === 'rocketchat-webhook');
+    if (wh && !isConnected(node.id, wh.id)) {
+      suggestions.push({
+        sourceId: node.id,
+        sourceName: node.data.name,
+        targetId: wh.id,
+        targetName: wh.data.name,
+        sourceHandle: 'network-out',
+        targetHandle: 'network-in',
+        reason: `Enviar alertas do Alertmanager para o canal ${wh.data.channel || '#alerts'} via Rocket.Chat Webhook.`,
+        type: 'chatops',
+        color: '#f43f5e'
+      });
+    } else {
+      const rc = allNodes.find(
+        n => n.data.type === 'deployment' && (n.data.appKind === 'rocketchat' || (n.data.name || '').toLowerCase().includes('rocketchat'))
+      );
+      if (rc && !isConnected(node.id, rc.id)) {
+        suggestions.push({
+          sourceId: node.id,
+          sourceName: node.data.name,
+          targetId: rc.id,
+          targetName: rc.data.name,
+          sourceHandle: 'network-out',
+          targetHandle: 'network-in',
+          reason: `Notificar alertas do Alertmanager diretamente no Rocket.Chat.`,
+          type: 'chatops',
+          color: '#f43f5e'
+        });
+      }
+    }
+  }
+
+  // Rocket.Chat -> MongoDB
+  if ((node.data.appKind === 'rocketchat' || nodeName.includes('rocketchat')) && nodeType === 'deployment') {
+    const mongo = allNodes.find(
+      n => n.data.type === 'deployment' && (n.data.appKind === 'mongodb' || (n.data.name || '').toLowerCase().includes('mongo'))
+    );
+    if (mongo && !isConnected(node.id, mongo.id)) {
+      suggestions.push({
+        sourceId: node.id,
+        sourceName: node.data.name,
+        targetId: mongo.id,
+        targetName: mongo.data.name,
+        sourceHandle: 'network-out',
+        targetHandle: 'network-in',
+        reason: `Conectar Rocket.Chat ao MongoDB ReplicaSet (injeta MONGO_URL e MONGO_OPLOG_URL).`,
+        type: 'chatops',
+        color: '#10b981'
+      });
+    }
+  }
+
+  // RabbitMQ Exchange -> Queues in same vhost
+  if (nodeType === 'rabbitmq-exchange') {
+    allNodes
+      .filter(
+        n =>
+          n.data.type === 'rabbitmq-queue' &&
+          (n.data.vhost || '/app') === (node.data.vhost || '/app') &&
+          !isConnected(node.id, n.id)
+      )
+      .forEach(q => {
+        suggestions.push({
+          sourceId: node.id,
+          sourceName: node.data.name,
+          targetId: q.id,
+          targetName: q.data.name,
+          sourceHandle: 'network-out',
+          targetHandle: 'network-in',
+          reason: `Criar binding da Exchange '${node.data.exchangeName || node.data.name}' para a Fila '${q.data.queueName || q.data.name}'.`,
+          type: 'messaging',
+          color: '#22d3ee'
+        });
+      });
+  }
+
+  // Prometheus -> Alertmanager / Grafana
+  if (nodeName.includes('prometheus') && nodeType === 'deployment') {
+    const am = allNodes.find(n => (n.data.name || '').toLowerCase().includes('alertmanager') && n.data.type === 'deployment');
+    if (am && !isConnected(node.id, am.id)) {
+      suggestions.push({
+        sourceId: node.id,
+        sourceName: node.data.name,
+        targetId: am.id,
+        targetName: am.data.name,
+        sourceHandle: 'network-out',
+        targetHandle: 'network-in',
+        reason: `Encaminhar regras de alerta ativadas para o Alertmanager na porta 9093.`,
+        type: 'observability',
+        color: '#38bdf8'
+      });
+    }
+
+    const graf = allNodes.find(n => (n.data.name || '').toLowerCase().includes('grafana') && n.data.type === 'deployment');
+    if (graf && !isConnected(graf.id, node.id)) {
+      suggestions.push({
+        sourceId: graf.id,
+        sourceName: graf.data.name,
+        targetId: node.id,
+        targetName: node.data.name,
+        sourceHandle: 'network-out',
+        targetHandle: 'network-in',
+        reason: `Vincular o Grafana para consultar métricas do Prometheus na porta 9090.`,
+        type: 'observability',
+        color: '#38bdf8'
+      });
+    }
+  }
+
+  // Grafana -> Prometheus
+  if (nodeName.includes('grafana') && nodeType === 'deployment') {
+    const prom = allNodes.find(n => (n.data.name || '').toLowerCase().includes('prometheus') && n.data.type === 'deployment');
+    if (prom && !isConnected(node.id, prom.id)) {
+      suggestions.push({
+        sourceId: node.id,
+        sourceName: node.data.name,
+        targetId: prom.id,
+        targetName: prom.data.name,
+        sourceHandle: 'network-out',
+        targetHandle: 'network-in',
+        reason: `Configurar Prometheus como datasource padrão do Grafana.`,
+        type: 'observability',
+        color: '#38bdf8'
+      });
+    }
+  }
+
+  return suggestions;
+}
