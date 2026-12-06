@@ -110,7 +110,15 @@ export const AuditModal: React.FC<AuditModalProps> = ({ isOpen, onClose, activeC
 
   if (!isOpen) return null;
 
-  const filteredItems = items.filter(i => typeFilter === 'all' || i.type === typeFilter);
+  const matchesTypeFilter = (item: AuditListItem, filter: string) => {
+    if (filter === 'all') return true;
+    if (filter === 'plan') return item.type === 'plan' || item.type === 'full';
+    if (filter === 'deploy') return item.type === 'deploy' || item.type === 'full';
+    if (filter === 'verify') return item.type === 'verify' || item.type === 'full';
+    return item.type === filter;
+  };
+
+  const filteredItems = items.filter(i => matchesTypeFilter(i, typeFilter));
 
   const handleCopy = (key: string, text: string) => {
     navigator.clipboard.writeText(text);
@@ -404,6 +412,157 @@ export const AuditModal: React.FC<AuditModalProps> = ({ isOpen, onClose, activeC
                           {kubectlCmd}
                         </code>
                       </div>
+
+                      {/* GitOps Commit & ArgoCD Sync Info */}
+                      {(selectedRecord as any).gitops && (
+                        <div className="p-3.5 bg-emerald-950/25 border border-emerald-500/35 rounded-xl space-y-1.5 text-xs">
+                          <div className="flex items-center justify-between flex-wrap gap-2">
+                            <span className="font-bold text-emerald-300">
+                              🔀 GitOps (Gitea + ArgoCD + Kustomize) — Commit {(selectedRecord as any).gitops.shortSha}
+                            </span>
+                            <span className="text-[10px] font-mono text-emerald-200 bg-emerald-500/20 px-2 py-0.5 rounded">
+                              ArgoCD: {(selectedRecord as any).gitops.syncStatus} / {(selectedRecord as any).gitops.healthStatus}
+                            </span>
+                          </div>
+                          {Array.isArray((selectedRecord as any).gitops.files) && (selectedRecord as any).gitops.files.length > 0 && (
+                            <p className="text-[11px] font-mono text-gray-300">
+                              Arquivos: {(selectedRecord as any).gitops.files.join(', ')}
+                            </p>
+                          )}
+                          {(selectedRecord as any).rollback && (
+                            <p className="text-[11px] text-amber-300 font-mono">
+                              ↩️ Rollback aplicado: revert {(selectedRecord as any).rollback.shortRevertSha}
+                            </p>
+                          )}
+                        </div>
+                      )}
+
+                      {/* LLMOps Telemetry & Model Invocation Audit */}
+                      {(selectedRecord as any).llmTelemetry && (() => {
+                        const t = (selectedRecord as any).llmTelemetry;
+                        return (
+                          <div className="p-4 bg-[#0a1624] border border-violet-500/35 rounded-xl space-y-3">
+                            <div className="flex items-center justify-between flex-wrap gap-2">
+                              <span className="text-xs font-bold text-violet-300 flex items-center gap-1.5">
+                                <Bot className="w-4 h-4 text-violet-400" />
+                                <span>Auditoria LLMOps — Interações com o Modelo ({t.model || selectedRecord.model})</span>
+                              </span>
+                              <span className="text-[10px] font-mono text-gray-400">
+                                {t.totalCalls || 0} chamada(s) • {((t.totalLatencyMs || 0) / 1000).toFixed(1)}s • ~{t.totalEstimatedInputTokens || 0} in / ~{t.totalEstimatedOutputTokens || 0} out tokens
+                              </span>
+                            </div>
+
+                            <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 text-[11px]">
+                              <div className="p-2 rounded-lg bg-[#0d1d2e] border border-[#1a334c]">
+                                <span className="text-[9px] text-gray-400 uppercase block">Invocado</span>
+                                <span className={`font-mono font-bold ${t.invoked ? 'text-emerald-300' : 'text-amber-300'}`}>
+                                  {t.invoked ? 'SIM' : 'NÃO'}
+                                </span>
+                              </div>
+                              <div className="p-2 rounded-lg bg-[#0d1d2e] border border-[#1a334c]">
+                                <span className="text-[9px] text-gray-400 uppercase block">Respondeu</span>
+                                <span className={`font-mono font-bold ${t.responded ? 'text-emerald-300' : 'text-rose-300'}`}>
+                                  {t.responded ? 'SIM' : 'NÃO'}
+                                </span>
+                              </div>
+                              <div className="p-2 rounded-lg bg-[#0d1d2e] border border-[#1a334c]">
+                                <span className="text-[9px] text-gray-400 uppercase block">JSON Válido</span>
+                                <span className={`font-mono font-bold ${t.validJson ? 'text-emerald-300' : 'text-amber-300'}`}>
+                                  {t.validJson ? 'SIM' : 'NÃO'}
+                                </span>
+                              </div>
+                              <div className="p-2 rounded-lg bg-[#0d1d2e] border border-[#1a334c]">
+                                <span className="text-[9px] text-gray-400 uppercase block">Timeout</span>
+                                <span className={`font-mono font-bold ${t.timedOut ? 'text-rose-400' : 'text-emerald-300'}`}>
+                                  {t.timedOut ? 'SIM' : 'NÃO'}
+                                </span>
+                              </div>
+                              <div className="p-2 rounded-lg bg-[#0d1d2e] border border-[#1a334c]">
+                                <span className="text-[9px] text-gray-400 uppercase block">Fallback</span>
+                                <span className={`font-mono font-bold ${t.fallbackTriggered ? 'text-amber-300' : 'text-emerald-300'}`}>
+                                  {t.fallbackTriggered ? 'SIM' : 'NÃO'}
+                                </span>
+                              </div>
+                            </div>
+
+                            {t.fallbackTriggered && t.fallbackReason && (
+                              <div className="px-3 py-1.5 rounded-lg bg-amber-950/40 border border-amber-500/40 text-[11px] text-amber-200">
+                                <strong>Condição que acionou Fallback:</strong> {t.fallbackReason}
+                              </div>
+                            )}
+
+                            {t.suggestionOrigin && (
+                              <div className="flex flex-wrap items-center gap-2 text-[11px]">
+                                <span className="text-gray-400 font-semibold">Origem das Sugestões:</span>
+                                <span className="px-2 py-0.5 rounded bg-cyan-500/15 border border-cyan-500/35 text-cyan-300 font-mono">
+                                  Ollama IA: {t.suggestionOrigin.ollama ?? 0}
+                                </span>
+                                <span className="px-2 py-0.5 rounded bg-amber-500/15 border border-amber-500/35 text-amber-300 font-mono">
+                                  Determinístico: {t.suggestionOrigin.deterministic ?? 0}
+                                </span>
+                                <span className="px-2 py-0.5 rounded bg-rose-500/15 border border-rose-500/35 text-rose-300 font-mono">
+                                  Guardrails: {t.suggestionOrigin.hardGuardrails ?? 0}
+                                </span>
+                                <span className="px-2 py-0.5 rounded bg-purple-500/15 border border-purple-500/35 text-purple-300 font-mono">
+                                  Conexões IA: {t.suggestionOrigin.recommendedEdgesByAi ?? 0}
+                                </span>
+                              </div>
+                            )}
+
+                            {Array.isArray(t.interactions) && t.interactions.length > 0 && (
+                              <div className="space-y-1.5 pt-1">
+                                <span className="text-[10px] font-bold text-gray-400 uppercase tracking-wider">
+                                  Interações Registradas com o Modelo
+                                </span>
+                                {t.interactions.map((ix: any, i: number) => (
+                                  <div
+                                    key={i}
+                                    className="p-2.5 rounded-lg bg-[#08121d] border border-[#162b40] text-[11px] font-mono space-y-1"
+                                  >
+                                    <div className="flex items-center justify-between flex-wrap gap-2 text-gray-200">
+                                      <span className="font-bold text-violet-300">
+                                        #{i + 1} {ix.stage}
+                                      </span>
+                                      <span className="text-[10px] text-gray-400">
+                                        {ix.latencyMs}ms • ~{ix.estimatedInputTokens}in / ~{ix.estimatedOutputTokens}out •{' '}
+                                        {ix.timedOut ? 'TIMEOUT' : ix.responded ? 'OK' : 'SEM RESPOSTA'}
+                                      </span>
+                                    </div>
+                                    {ix.fallbackReason && (
+                                      <div className="text-[10px] text-amber-300">↳ Fallback: {ix.fallbackReason}</div>
+                                    )}
+                                    {(ix.rawStreamOutput || ix.responsePreview || ix.promptFull || ix.promptPreview) && (
+                                      <details className="pt-1">
+                                        <summary className="text-[10px] text-sky-400 hover:text-sky-300 cursor-pointer select-none font-semibold">
+                                          Ver Stream Completo / Prompt & Resposta ({ix.streamChunks ? `${ix.streamChunks} chunks • ` : ''}{ix.responseChars || 0} chars)
+                                        </summary>
+                                        <div className="mt-2 space-y-2">
+                                          {(ix.promptFull || ix.promptPreview) && (
+                                            <div>
+                                              <div className="text-[9px] uppercase text-gray-400 mb-0.5">Prompt Enviado ao Modelo</div>
+                                              <pre className="p-2 rounded bg-[#050b11] border border-[#1a334c] text-[10px] text-gray-300 max-h-48 overflow-auto whitespace-pre-wrap break-words">
+                                                {ix.promptFull || ix.promptPreview}
+                                              </pre>
+                                            </div>
+                                          )}
+                                          {(ix.rawStreamOutput || ix.responsePreview) && (
+                                            <div>
+                                              <div className="text-[9px] uppercase text-cyan-400 mb-0.5">Stream Bruto / Resposta do Modelo</div>
+                                              <pre className="p-2 rounded bg-[#050b11] border border-cyan-500/30 text-[10px] text-cyan-200 max-h-64 overflow-auto whitespace-pre-wrap break-words">
+                                                {ix.rawStreamOutput || ix.responsePreview}
+                                              </pre>
+                                            </div>
+                                          )}
+                                        </div>
+                                      </details>
+                                    )}
+                                  </div>
+                                ))}
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })()}
 
                       {/* AI Decisions */}
                       {selectedRecord.aiDecisions?.planReview && (

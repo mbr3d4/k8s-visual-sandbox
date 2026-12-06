@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { X, Server, Plus, Trash2, RefreshCw, CheckCircle, AlertTriangle } from 'lucide-react';
+import { X, Server, Plus, Trash2, RefreshCw, AlertTriangle, GitBranch } from 'lucide-react';
 import { ClusterInfo } from '../types';
 
 interface ClusterModalProps {
@@ -7,9 +7,10 @@ interface ClusterModalProps {
   onClose: () => void;
   clusters: ClusterInfo[];
   activeCluster: string | null;
-  onCreateCluster: (name: string, workers: number) => Promise<void>;
+  onCreateCluster: (name: string, workers: number, installGitOps: boolean) => Promise<void>;
   onDeleteCluster: (name: string) => Promise<void>;
   onSelectCluster: (name: string) => void;
+  onInstallGitOps?: (name: string) => Promise<void>;
 }
 
 export const ClusterModal: React.FC<ClusterModalProps> = ({
@@ -19,13 +20,16 @@ export const ClusterModal: React.FC<ClusterModalProps> = ({
   activeCluster,
   onCreateCluster,
   onDeleteCluster,
-  onSelectCluster
+  onSelectCluster,
+  onInstallGitOps
 }) => {
   if (!isOpen) return null;
 
   const [newClusterName, setNewClusterName] = useState('');
   const [workerCount, setWorkerCount] = useState(1);
+  const [installGitOps, setInstallGitOps] = useState(true);
   const [isCreating, setIsCreating] = useState(false);
+  const [installingGitOpsCluster, setInstallingGitOpsCluster] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const handleCreate = async (e: React.FormEvent) => {
@@ -35,13 +39,26 @@ export const ClusterModal: React.FC<ClusterModalProps> = ({
     try {
       setIsCreating(true);
       setError(null);
-      await onCreateCluster(newClusterName.trim().toLowerCase(), workerCount);
+      await onCreateCluster(newClusterName.trim().toLowerCase(), workerCount, installGitOps);
       setNewClusterName('');
       setWorkerCount(1);
     } catch (err: any) {
       setError(err.message || 'Falha ao criar o cluster.');
     } finally {
       setIsCreating(false);
+    }
+  };
+
+  const handleInstallGitOps = async (clusterName: string) => {
+    if (!onInstallGitOps) return;
+    try {
+      setInstallingGitOpsCluster(clusterName);
+      setError(null);
+      await onInstallGitOps(clusterName);
+    } catch (err: any) {
+      setError(err.message || `Falha ao instalar GitOps no cluster '${clusterName}'.`);
+    } finally {
+      setInstallingGitOpsCluster(null);
     }
   };
 
@@ -110,6 +127,30 @@ export const ClusterModal: React.FC<ClusterModalProps> = ({
               </div>
             </div>
 
+            <div className="space-y-2">
+              <p className="text-[11px] text-cyan-300/90 bg-cyan-950/30 border border-cyan-500/25 rounded-lg px-3 py-1.5">
+                ⚡ Instala automaticamente <strong>Kubernetes Gateway API + kgateway</strong> com o gateway padrão <span className="font-mono text-cyan-200">sandbox-gateway</span> pronto para receber rotas (<span className="font-mono">HTTPRoute</span>).
+              </p>
+
+              <label className="flex items-start gap-2.5 p-2.5 rounded-lg bg-emerald-950/25 border border-emerald-500/30 cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  checked={installGitOps}
+                  onChange={e => setInstallGitOps(e.target.checked)}
+                  className="mt-0.5 accent-emerald-500 rounded cursor-pointer"
+                />
+                <div className="text-[11px] text-emerald-200/95 leading-relaxed">
+                  <span className="font-bold flex items-center gap-1">
+                    <GitBranch className="w-3.5 h-3.5 text-emerald-400" />
+                    Ativar GitOps Nativo no Cluster (Gitea + ArgoCD)
+                  </span>
+                  <span className="text-emerald-300/75">
+                    Provisiona Gitea interno + ArgoCD ao nascer: deploys passam a ser versionados no Git local com Sync Waves e Rollback seguro via <span className="font-mono">git revert</span>.
+                  </span>
+                </div>
+              </label>
+            </div>
+
             <button
               type="submit"
               disabled={isCreating}
@@ -122,12 +163,16 @@ export const ClusterModal: React.FC<ClusterModalProps> = ({
               {isCreating ? (
                 <>
                   <RefreshCw className="w-4 h-4 animate-spin" />
-                  <span>Criando cluster no Docker (isso pode levar alguns segundos)...</span>
+                  <span>
+                    {installGitOps
+                      ? 'Criando cluster Kind + kgateway + GitOps (Gitea & ArgoCD)... (~2–3 min)'
+                      : 'Criando cluster Kind + instalando Gateway API / kgateway (aguarde ~1–2 min)...'}
+                  </span>
                 </>
               ) : (
                 <>
                   <Plus className="w-4 h-4" />
-                  <span>Criar Cluster</span>
+                  <span>{installGitOps ? 'Criar Cluster com kgateway + GitOps' : 'Criar Cluster com kgateway'}</span>
                 </>
               )}
             </button>
@@ -159,11 +204,22 @@ export const ClusterModal: React.FC<ClusterModalProps> = ({
                         <Server className="w-4 h-4" />
                       </div>
                       <div>
-                        <div className="flex items-center gap-2">
+                        <div className="flex items-center gap-2 flex-wrap">
                           <h5 className="font-bold text-xs text-gray-100">{cluster.name}</h5>
                           {cluster.name === activeCluster && (
                             <span className="px-2 py-0.5 bg-sky-500/20 text-sky-300 text-[9px] rounded-full font-bold">
                               ATIVO
+                            </span>
+                          )}
+                          {cluster.kgatewayInstalled && (
+                            <span className="px-2 py-0.5 bg-cyan-500/20 text-cyan-300 border border-cyan-500/30 text-[9px] rounded-full font-bold">
+                              kgateway · Gateway API
+                            </span>
+                          )}
+                          {cluster.gitopsInstalled && (
+                            <span className="px-2 py-0.5 bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 text-[9px] rounded-full font-bold flex items-center gap-1">
+                              <GitBranch className="w-2.5 h-2.5" />
+                              GitOps · Gitea + ArgoCD
                             </span>
                           )}
                         </div>
@@ -174,6 +230,26 @@ export const ClusterModal: React.FC<ClusterModalProps> = ({
                     </div>
 
                     <div className="flex items-center gap-2">
+                      {!cluster.gitopsInstalled && onInstallGitOps && (
+                        <button
+                          onClick={() => handleInstallGitOps(cluster.name)}
+                          disabled={installingGitOpsCluster !== null}
+                          className="px-2.5 py-1 bg-emerald-600/20 hover:bg-emerald-600/35 disabled:opacity-50 text-emerald-300 text-[11px] font-semibold rounded-lg border border-emerald-500/40 transition-all flex items-center gap-1"
+                          title="Instalar Gitea + ArgoCD neste cluster"
+                        >
+                          {installingGitOpsCluster === cluster.name ? (
+                            <>
+                              <RefreshCw className="w-3 h-3 animate-spin" />
+                              <span>Instalando GitOps...</span>
+                            </>
+                          ) : (
+                            <>
+                              <GitBranch className="w-3 h-3" />
+                              <span>+ GitOps</span>
+                            </>
+                          )}
+                        </button>
+                      )}
                       {cluster.name !== activeCluster && (
                         <button
                           onClick={() => onSelectCluster(cluster.name)}

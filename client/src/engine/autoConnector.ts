@@ -55,10 +55,89 @@ export function generateSmartEdges(nodes: Node[]): Edge[] {
 
   const deployments = nodes.filter(n => n.data.type === 'deployment');
   const services = nodes.filter(n => n.data.type === 'service' || n.data.type === 'headless-service');
+  const gateways = nodes.filter(n => n.data.type === 'gateway');
+  const httpRoutes = nodes.filter(n => n.data.type === 'httproute');
+  const testPods = nodes.filter(n => n.data.type === 'test-pod');
   const configMaps = nodes.filter(n => n.data.type === 'configmap');
   const secrets = nodes.filter(n => n.data.type === 'secret');
   const workerNodes = nodes.find(n => n.data.type === 'worker-nodes');
   const controlPlane = nodes.find(n => n.data.type === 'control-plane');
+
+  // 0a. Test Pods -> Target workloads & HTTPRoutes
+  testPods.forEach(tp => {
+    const target = (tp.data.testTarget || 'all').toLowerCase();
+    const rmq = nodes.find(n => n.data.type === 'rabbitmq-broker');
+    const rc = deployments.find(d => (d.data.name || '').toLowerCase().includes('rocketchat'));
+    const am = deployments.find(d => (d.data.name || '').toLowerCase().includes('alertmanager'));
+    const prom = deployments.find(d => (d.data.name || '').toLowerCase().includes('prometheus'));
+
+    if ((target === 'all' || target === 'rabbitmq') && rmq) {
+      addEdgeSafe(tp.id, rmq.id, 'network-out', 'network-in', '#84cc16', true, 'test AMQP/API');
+    }
+    if ((target === 'all' || target === 'alertmanager') && am) {
+      addEdgeSafe(tp.id, am.id, 'network-out', 'network-in', '#84cc16', true, 'test alerts');
+    }
+    if ((target === 'all' || target === 'alertmanager') && rc) {
+      addEdgeSafe(tp.id, rc.id, 'network-out', 'network-in', '#84cc16', true, 'test HTTP');
+    }
+    if ((target === 'all' || target === 'metrics') && prom) {
+      addEdgeSafe(prom.id, tp.id, 'network-out', 'network-in', '#84cc16', true, 'scrape /metrics');
+    }
+    httpRoutes.forEach(rt => {
+      if ((rt.data.backendService || '').toLowerCase() === (tp.data.name || '').toLowerCase() && sameNamespace(rt, tp)) {
+        addEdgeSafe(rt.id, tp.id, 'network-out', 'network-in', '#14b8a6', true, `${rt.data.path || '/'} :${tp.data.port || 8080}`);
+      }
+    });
+  });
+
+  // 0. Gateway API (kgateway): Gateway -> HTTPRoute -> Service
+  httpRoutes.forEach(route => {
+    const routeBroken = route.data.clusterHealth === 'error';
+    const parentName = (route.data.parentGateway || 'sandbox-gateway').toLowerCase();
+    const matchedGw =
+      gateways.find(g => (g.data.name || '').toLowerCase() === parentName) || gateways[0];
+    if (matchedGw) {
+      addEdgeSafe(
+        matchedGw.id,
+        route.id,
+        'network-out',
+        'network-in',
+        routeBroken ? '#ef4444' : '#06b6d4',
+        true,
+        routeBroken ? '✗ ROTA QUEBRADA' : 'Gateway API'
+      );
+    }
+
+    const backendSvc = (route.data.backendService || '').toLowerCase();
+    if (backendSvc) {
+      const matchedSvc = services.find(
+        s => sameNamespace(route, s) && (s.data.name || '').toLowerCase() === backendSvc
+      );
+      const matchedTarget =
+        matchedSvc ||
+        deployments.find(d => {
+          const dName = (d.data.name || '').toLowerCase();
+          return (
+            sameNamespace(route, d) &&
+            (dName === backendSvc || backendSvc.startsWith(`${dName}-`) || dName.startsWith(`${backendSvc}-`))
+          );
+        });
+      if (matchedTarget) {
+        const pathLabel = routeBroken
+          ? `✗ FALHA :${route.data.backendPort || '?'}`
+          : `${route.data.path || '/'} :${route.data.backendPort || matchedTarget.data.port || 80}`;
+        addEdgeSafe(
+          route.id,
+          matchedTarget.id,
+          'network-out',
+          'network-in',
+          routeBroken ? '#ef4444' : '#14b8a6',
+          true,
+          pathLabel
+        );
+      }
+    }
+  });
 
   // 1. Control Plane <-> Worker Nodes
   if (controlPlane && workerNodes) {
@@ -188,11 +267,36 @@ export function generateSmartEdges(nodes: Node[]): Edge[] {
   const rabbitQueues = nodes.filter(n => n.data.type === 'rabbitmq-queue');
   const rabbitPolicies = nodes.filter(n => n.data.type === 'rabbitmq-policy');
 
-  // 5a. Cross-Stack Observability <-> Messaging: Prometheus scraping RabbitMQ (:15692) & any live targets in prometheus.yml!
+  // 5b. Native GitOps Flow: Gitea -> ArgoCD & Prometheus -> ArgoCD/Gitea metrics
+  const giteaNode = deployments.find(d => (d.data.name || '').toLowerCase() === 'gitea');
+  const argoNode = deployments.find(d => (d.data.name || '').toLowerCase() === 'argocd-server');
+  if (giteaNode && argoNode) {
+    addEdgeSafe(giteaNode.id, argoNode.id, 'network-out', 'network-in', '#10b981', true, 'GitOps sync (main)');
+  }
+  if (prometheus && argoNode) {
+    addEdgeSafe(prometheus.id, argoNode.id, 'network-out', 'network-in', '#f59e0b', true, 'scrape :8082');
+  }
+  if (prometheus && giteaNode) {
+    addEdgeSafe(prometheus.id, giteaNode.id, 'network-out', 'network-in', '#f59e0b', true, 'scrape /metrics');
+  }
+
+  // 5a. Cross-Stack Observability <-> Messaging & Test Pods: Prometheus scraping RabbitMQ (:15692), test-pods (/metrics) & live prometheus.yml targets!
   if (prometheus) {
-    rabbitBrokers.forEach(broker => {
+    const allRabbitTargets = [
+      ...rabbitBrokers,
+      ...deployments.filter(d => (d.data.name || '').toLowerCase().includes('rabbitmq') && !rabbitBrokers.some(b => b.id === d.id))
+    ];
+    allRabbitTargets.forEach(broker => {
       addEdgeSafe(prometheus.id, broker.id, 'network-out', 'network-in', '#f97316', true, 'scrape :15692');
     });
+
+    // Prometheus scraping HTTP test-pods that expose /metrics (:8080)
+    nodes
+      .filter(n => n.data.type === 'test-pod' && n.data.hasExposedPort !== false && n.data.workloadRole !== 'worker')
+      .forEach(tp => {
+        const tpPort = Number(tp.data.port) || 8080;
+        addEdgeSafe(prometheus.id, tp.id, 'network-out', 'network-in', '#f97316', true, `scrape :${tpPort}`);
+      });
 
     // Also parse real prometheus.yml scrape_configs from synced/configured prometheus-config ConfigMap
     const promCfgCm = configMaps.find(
@@ -363,6 +467,61 @@ export function generateSmartEdges(nodes: Node[]): Edge[] {
           }
         });
       });
+  });
+
+  // 6. Semantic Workload Runtime Dependencies (Producers, Consumers & Service/Gateway clients)
+  const allHttpRoutes = nodes.filter(n => n.data.type === 'httproute');
+  const allGateways = nodes.filter(n => n.data.type === 'gateway');
+  const runtimeClients = nodes.filter(n => n.data.type === 'deployment' || n.data.type === 'test-pod');
+
+  runtimeClients.forEach(deploy => {
+    const depName = (deploy.data.name || '').toLowerCase();
+    const envMap: Record<string, string> = deploy.data.envMap || {};
+    const runtimeText: string = String(deploy.data.runtimeText || '').toLowerCase();
+    const targetHost = (envMap.TARGET_HOST || '').trim().toLowerCase();
+    const queueName = (envMap.QUEUE_NAME || '').trim();
+
+    // 6a. Workload calling a cross-cluster or Gateway HTTPRoute (e.g., msg-producer)
+    if (targetHost) {
+      const matchedRoute = allHttpRoutes.find(r => {
+        const hosts: string[] = Array.isArray(r.data.hostnames) && r.data.hostnames.length > 0
+          ? r.data.hostnames
+          : r.data.hostname
+            ? [r.data.hostname]
+            : [];
+        return hosts.some(h => String(h || '').toLowerCase() === targetHost);
+      });
+      if (matchedRoute) {
+        const label = queueName ? `📤 ${queueName} → ${targetHost}` : `📤 → ${targetHost}`;
+        addEdgeSafe(deploy.id, matchedRoute.id, 'network-out', 'network-in', '#10b981', true, label);
+      } else if (allGateways.length > 0) {
+        addEdgeSafe(deploy.id, allGateways[0].id, 'network-out', 'network-in', '#10b981', true, `📤 → ${targetHost}`);
+      }
+    } else if (allGateways.length > 0 && runtimeText.includes((allGateways[0].data.name || 'sandbox-gateway').toLowerCase())) {
+      addEdgeSafe(deploy.id, allGateways[0].id, 'network-out', 'network-in', '#06b6d4', true, 'HTTP → Gateway');
+    }
+
+    // 6b. Workload consuming/calling a local Service (e.g., msg-consumer -> rabbitmq-broker)
+    services.forEach(svc => {
+      const svcName = (svc.data.name || '').toLowerCase();
+      const svcNs = (svc.data.namespace || 'default').toLowerCase();
+      if (!svcName) return;
+      const referencesSvc =
+        runtimeText.includes(`${svcName}.${svcNs}.svc`) ||
+        runtimeText.includes(`http://${svcName}:`) ||
+        runtimeText.includes(`amqp://${svcName}`);
+      if (!referencesSvc) return;
+      // Avoid duplicating ownership edge if deploy owns this service
+      if (depName === svcName) return;
+
+      const isConsumer = depName.includes('consumer') || runtimeText.includes('/get');
+      if (isConsumer) {
+        const label = queueName ? `📥 consome: ${queueName}` : `📥 consome`;
+        addEdgeSafe(svc.id, deploy.id, 'network-out', 'network-in', '#f59e0b', true, label);
+      } else {
+        addEdgeSafe(deploy.id, svc.id, 'network-out', 'network-in', '#38bdf8', true, `→ ${svcName}`);
+      }
+    });
   });
 
   return edges;

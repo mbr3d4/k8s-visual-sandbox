@@ -20,7 +20,9 @@ import {
   MinusCircle,
   ExternalLink,
   KeyRound,
-  Globe
+  Globe,
+  GitBranch,
+  RotateCcw
 } from 'lucide-react';
 import { Node, Edge } from 'reactflow';
 import { ClusterEndpoint } from '../types';
@@ -171,6 +173,7 @@ interface AiPipelineDrawerProps {
   edges: Edge[];
   endpoints?: ClusterEndpoint[];
   onOpenAccessPortal?: () => void;
+  onFixWithAi?: () => void;
   onPipelineSuccess?: () => void;
   onApplyChannelFixes?: (fixes: ChannelTypoFix[]) => void;
   initialMode?: 'plan' | 'full' | 'verify' | null;
@@ -186,6 +189,7 @@ export const AiPipelineDrawer: React.FC<AiPipelineDrawerProps> = ({
   edges,
   endpoints = [],
   onOpenAccessPortal,
+  onFixWithAi,
   onPipelineSuccess,
   onApplyChannelFixes,
   initialMode,
@@ -202,7 +206,45 @@ export const AiPipelineDrawer: React.FC<AiPipelineDrawerProps> = ({
   const [finalVerdict, setFinalVerdict] = useState<string | null>(null);
   const [copiedLogs, setCopiedLogs] = useState(false);
   const [appliedTypoFix, setAppliedTypoFix] = useState(false);
+  const [gitopsStatus, setGitopsStatus] = useState<{
+    installed: boolean;
+    giteaUrl?: string;
+    argocdUrl?: string;
+    argocdApp?: { syncStatus?: string; healthStatus?: string; shortRevision?: string } | null;
+  } | null>(null);
+  const [autoRollback, setAutoRollback] = useState(false);
+  const [gitopsRunInfo, setGitopsRunInfo] = useState<{
+    commitSha: string;
+    shortSha: string;
+    giteaCommitUrl?: string;
+    argocdAppUrl?: string;
+    syncStatus?: string;
+    healthStatus?: string;
+  } | null>(null);
+  const [rollbackAvailable, setRollbackAvailable] = useState<{
+    commitSha: string;
+    shortSha: string;
+    reason?: string;
+  } | null>(null);
+  const [isRollingBack, setIsRollingBack] = useState(false);
+  const [rollbackDone, setRollbackDone] = useState<{ shortRevertSha: string; giteaCommitUrl?: string } | null>(null);
   const logsEndRef = useRef<HTMLDivElement>(null);
+
+  const fetchGitopsStatus = useCallback(async () => {
+    if (!activeCluster) {
+      setGitopsStatus(null);
+      return;
+    }
+    try {
+      const res = await fetch(`/api/clusters/${encodeURIComponent(activeCluster)}/gitops`);
+      if (res.ok) {
+        const data = await res.json();
+        setGitopsStatus(data.status || { installed: Boolean(data.installed) });
+      }
+    } catch {
+      setGitopsStatus(null);
+    }
+  }, [activeCluster]);
 
   const fetchAiStatus = useCallback(async () => {
     try {
@@ -219,8 +261,9 @@ export const AiPipelineDrawer: React.FC<AiPipelineDrawerProps> = ({
   useEffect(() => {
     if (isOpen) {
       fetchAiStatus();
+      fetchGitopsStatus();
     }
-  }, [isOpen, fetchAiStatus]);
+  }, [isOpen, fetchAiStatus, fetchGitopsStatus]);
 
   useEffect(() => {
     logsEndRef.current?.scrollIntoView({ behavior: 'smooth' });
@@ -245,6 +288,9 @@ export const AiPipelineDrawer: React.FC<AiPipelineDrawerProps> = ({
       setFinalStatus(null);
       setFinalVerdict(null);
       setAppliedTypoFix(false);
+      setGitopsRunInfo(null);
+      setRollbackAvailable(null);
+      setRollbackDone(null);
       setLogs([]);
       if (mode !== 'full') {
         setPlan(null);
@@ -271,7 +317,9 @@ export const AiPipelineDrawer: React.FC<AiPipelineDrawerProps> = ({
             manifests: manifestsYaml,
             nodes: cleanNodes,
             edges,
-            mode
+            mode,
+            deployStrategy: 'auto',
+            autoRollback
           })
         });
 
@@ -325,6 +373,15 @@ export const AiPipelineDrawer: React.FC<AiPipelineDrawerProps> = ({
                   onApplyChannelFixes?.(evt.fixes);
                   setAppliedTypoFix(true);
                 }
+              } else if (evt.type === 'gitops') {
+                setGitopsRunInfo({
+                  commitSha: evt.commitSha,
+                  shortSha: evt.shortSha,
+                  giteaCommitUrl: evt.giteaCommitUrl,
+                  argocdAppUrl: evt.argocdAppUrl,
+                  syncStatus: evt.syncStatus,
+                  healthStatus: evt.healthStatus
+                });
               } else if (evt.type === 'tests') {
                 setChecks(evt.checks || []);
               } else if (evt.type === 'done') {
@@ -332,9 +389,13 @@ export const AiPipelineDrawer: React.FC<AiPipelineDrawerProps> = ({
                 if (evt.verdict) setFinalVerdict(evt.verdict);
                 if (evt.plan) setPlan(evt.plan);
                 if (evt.checks) setChecks(evt.checks);
+                if (evt.gitops) setGitopsRunInfo(evt.gitops);
+                if (evt.rollbackAvailable) setRollbackAvailable(evt.rollbackAvailable);
+                if (evt.rollback) setRollbackDone(evt.rollback);
                 if (evt.status === 'PASSED') {
                   onPipelineSuccess?.();
                 }
+                fetchGitopsStatus();
               }
             } catch {}
           }
@@ -353,8 +414,51 @@ export const AiPipelineDrawer: React.FC<AiPipelineDrawerProps> = ({
         setIsRunning(false);
       }
     },
-    [isRunning, activeCluster, manifestsYaml, nodes, edges, onPipelineSuccess, onApplyChannelFixes]
+    [isRunning, activeCluster, manifestsYaml, nodes, edges, autoRollback, onPipelineSuccess, onApplyChannelFixes, fetchGitopsStatus]
   );
+
+  const handleManualRollback = async () => {
+    if (!activeCluster || !rollbackAvailable?.commitSha || isRollingBack) return;
+    try {
+      setIsRollingBack(true);
+      const res = await fetch(`/api/clusters/${encodeURIComponent(activeCluster)}/gitops/rollback`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          commitSha: rollbackAvailable.commitSha,
+          reason: rollbackAvailable.reason || 'Rollback confirmado pelo operador via Safety Gate'
+        })
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Falha no rollback GitOps');
+      setRollbackDone({
+        shortRevertSha: data.shortRevertSha,
+        giteaCommitUrl: data.giteaCommitUrl
+      });
+      setRollbackAvailable(null);
+      setLogs(prev => [
+        ...prev,
+        {
+          timestamp: new Date().toISOString(),
+          level: 'success',
+          message: `↩️ Rollback GitOps concluído! Revert commit ${data.shortRevertSha} aplicado pelo ArgoCD (${data.syncStatus}/${data.healthStatus}).`
+        }
+      ]);
+      fetchGitopsStatus();
+      onPipelineSuccess?.();
+    } catch (err: any) {
+      setLogs(prev => [
+        ...prev,
+        {
+          timestamp: new Date().toISOString(),
+          level: 'error',
+          message: `Falha ao executar Rollback GitOps: ${err.message}`
+        }
+      ]);
+    } finally {
+      setIsRollingBack(false);
+    }
+  };
 
   // Trigger automatically when opened with an initialMode
   useEffect(() => {
@@ -507,7 +611,94 @@ export const AiPipelineDrawer: React.FC<AiPipelineDrawerProps> = ({
           <ShieldCheck className="w-3.5 h-3.5" />
           <span>Testar Cluster</span>
         </button>
+
+        <div className="ml-auto flex items-center gap-2 flex-wrap">
+          {gitopsStatus?.installed ? (
+            <>
+              <span className="flex items-center gap-1 px-2 py-1 rounded-md bg-emerald-500/15 border border-emerald-500/35 text-emerald-300 text-[10px] font-bold">
+                <GitBranch className="w-3 h-3" />
+                GitOps (Gitea + ArgoCD)
+              </span>
+              <label
+                className="flex items-center gap-1.5 text-[10px] text-gray-300 bg-[#102030] border border-[#1d364d] px-2 py-1 rounded-md cursor-pointer"
+                title="Quando desligado (padrão), exige confirmação em 1 clique antes de executar git revert"
+              >
+                <input
+                  type="checkbox"
+                  checked={autoRollback}
+                  onChange={e => setAutoRollback(e.target.checked)}
+                  className="accent-amber-500 cursor-pointer"
+                />
+                <span>Auto-Rollback</span>
+              </label>
+            </>
+          ) : (
+            <span className="px-2 py-1 rounded-md bg-slate-800/70 border border-slate-700 text-slate-400 text-[10px] font-mono">
+              Modo Direto (kubectl)
+            </span>
+          )}
+        </div>
       </div>
+
+      {/* GitOps Commit & Safety Rollback Gate Banner */}
+      {(gitopsRunInfo || rollbackAvailable || rollbackDone) && (
+        <div className="px-4 py-2 bg-[#0c1a28] border-b border-[#193047] flex flex-wrap items-center justify-between gap-2 text-xs">
+          {gitopsRunInfo && (
+            <div className="flex items-center gap-2 flex-wrap">
+              <span className="px-2 py-0.5 rounded bg-emerald-500/15 border border-emerald-500/35 text-emerald-300 font-mono text-[11px] font-bold flex items-center gap-1">
+                <GitBranch className="w-3 h-3" />
+                {gitopsRunInfo.shortSha}
+              </span>
+              {gitopsRunInfo.syncStatus && (
+                <span className="text-[11px] text-gray-300 font-mono">
+                  ArgoCD: <strong className="text-sky-300">{gitopsRunInfo.syncStatus}</strong> /{' '}
+                  <strong className={gitopsRunInfo.healthStatus === 'Healthy' ? 'text-emerald-300' : 'text-amber-300'}>
+                    {gitopsRunInfo.healthStatus}
+                  </strong>
+                </span>
+              )}
+              {gitopsRunInfo.giteaCommitUrl && (
+                <a
+                  href={gitopsRunInfo.giteaCommitUrl}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="text-[11px] text-sky-400 hover:underline flex items-center gap-0.5"
+                >
+                  Gitea <ExternalLink className="w-3 h-3" />
+                </a>
+              )}
+              {gitopsRunInfo.argocdAppUrl && (
+                <a
+                  href={gitopsRunInfo.argocdAppUrl}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="text-[11px] text-cyan-400 hover:underline flex items-center gap-0.5"
+                >
+                  ArgoCD <ExternalLink className="w-3 h-3" />
+                </a>
+              )}
+            </div>
+          )}
+
+          {rollbackAvailable && (
+            <button
+              onClick={handleManualRollback}
+              disabled={isRollingBack}
+              className="flex items-center gap-1.5 px-3 py-1 bg-rose-600 hover:bg-rose-500 disabled:opacity-50 text-white rounded-lg text-[11px] font-bold shadow cursor-pointer"
+            >
+              {isRollingBack ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <RotateCcw className="w-3.5 h-3.5" />}
+              <span>Executar Rollback GitOps (git revert {rollbackAvailable.shortSha})</span>
+            </button>
+          )}
+
+          {rollbackDone && (
+            <span className="px-2.5 py-1 rounded-lg bg-amber-500/20 border border-amber-500/40 text-amber-200 text-[11px] font-bold flex items-center gap-1.5">
+              <RotateCcw className="w-3.5 h-3.5 text-amber-300" />
+              Rollback aplicado: revert {rollbackDone.shortRevertSha}
+            </span>
+          )}
+        </div>
+      )}
 
       {/* Scrollable Middle Area: Jobs + Plan Diff + Integration Tests + Verdict */}
       <div className="flex-1 overflow-y-auto p-4 space-y-4">
@@ -921,6 +1112,17 @@ export const AiPipelineDrawer: React.FC<AiPipelineDrawerProps> = ({
               </span>
             </div>
             <p className="leading-relaxed whitespace-pre-wrap text-[11px] opacity-95">{finalVerdict}</p>
+            {finalStatus !== 'PASSED' && onFixWithAi && (
+              <div className="pt-2 flex items-center gap-2">
+                <button
+                  onClick={onFixWithAi}
+                  className="w-full flex items-center justify-center gap-1.5 py-2 px-3 bg-emerald-500/25 hover:bg-emerald-500/35 text-emerald-200 border border-emerald-400/50 rounded-lg font-bold text-xs transition-all cursor-pointer shadow-lg shadow-emerald-950/40"
+                >
+                  <Sparkles className="w-3.5 h-3.5 text-emerald-300" />
+                  <span>⚡ Corrigir c/ IA (Avaliar &amp; Resolver Pendências)</span>
+                </button>
+              </div>
+            )}
           </div>
         )}
 

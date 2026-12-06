@@ -264,6 +264,37 @@ export function compileTopology(nodes: Node[], edges: Edge[]): CompilationResult
     const name = data.name || `k8s-${node.id.substring(0, 6)}`;
     const namespace = data.namespace || 'default';
 
+    // Respect human-edited validated customYaml override when present
+    if (typeof data.customYaml === 'string' && data.customYaml.trim().length > 0) {
+      try {
+        const customDocs = yaml.loadAll(data.customYaml).filter((d: any) => d && typeof d === 'object');
+        if (customDocs.length > 0) {
+          customDocs.forEach((doc: any) => {
+            manifests.push(doc);
+            const k = String(doc.kind || '').toLowerCase();
+            if (k === 'deployment' || k === 'statefulset' || k === 'pod') summary.deployments++;
+            else if (k === 'service') summary.services++;
+            else if (k === 'configmap') summary.configMaps++;
+            else if (k === 'secret') summary.secrets++;
+            else if (k === 'ingress' || k === 'gateway' || k === 'httproute') summary.ingress++;
+          });
+          nodeYamlMap[node.id] = data.customYaml.trim();
+          return;
+        }
+      } catch {
+        // Fallback to normal compilation if customYaml is malformed
+      }
+    }
+
+    // Shield native cluster GitOps control plane (Gitea & ArgoCD) from accidental overwrite during app deploys
+    if (
+      (namespace === 'gitops-system' && name === 'gitea') ||
+      (namespace === 'argocd' && name === 'argocd-server')
+    ) {
+      nodeYamlMap[node.id] = `# Infraestrutura GitOps Nativa do Cluster (${namespace}/${name})\n# Gerenciada pelo bootstrap GitOps do cluster (protegida contra sobrescrita acidental).\n`;
+      return;
+    }
+
     switch (data.type) {
       case 'control-plane': {
         hasControlPlane = true;
@@ -1554,6 +1585,366 @@ export function compileTopology(nodes: Node[], edges: Edge[]): CompilationResult
 
         manifests.push(serviceManifest);
         nodeYamlMap[node.id] = yaml.dump(serviceManifest, { indent: 2 });
+        break;
+      }
+
+      case 'test-pod': {
+        summary.deployments++;
+        const testPort = Number(data.port) || 8080;
+        const target = data.testTarget || 'all';
+
+        if (target === 'rmq-producer') {
+          const targetHost = String(data.targetHost || data.envMap?.TARGET_HOST || 'rmq.teste-app2.local').trim();
+          const queueName = String(data.queueName || data.envMap?.QUEUE_NAME || 'cross-cluster-events').trim();
+          const intervalSec = Number(data.intervalSec) || 5;
+          const producerScript = [
+            'import urllib.request, base64, json, os, time, socket, datetime',
+            'target_host = os.environ["TARGET_HOST"]',
+            'queue = os.environ["QUEUE_NAME"]',
+            'interval = float(os.environ.get("INTERVAL_SEC", "5"))',
+            'pod = socket.gethostname()',
+            'auth = base64.b64encode(b"guest:guest").decode()',
+            'gw_url = "http://sandbox-gateway.kgateway-system.svc.cluster.local:80/api/exchanges/%2F/amq.default/publish"',
+            'headers = {"Authorization": f"Basic {auth}", "Content-Type": "application/json", "Host": target_host}',
+            'ts = lambda: datetime.datetime.now(datetime.timezone.utc).strftime("%H:%M:%S")',
+            'time.sleep(3)',
+            'seq = 0',
+            'while True:',
+            '    seq += 1',
+            '    payload_obj = {"seq": seq, "producer_pod": pod, "target_host": target_host, "message": f"Evento #{seq} enviado por {pod} para {target_host}"}',
+            '    pub = {"properties": {"delivery_mode": 2}, "routing_key": queue, "payload": json.dumps(payload_obj), "payload_encoding": "string"}',
+            '    try:',
+            '        req = urllib.request.Request(gw_url, data=json.dumps(pub).encode(), headers=headers, method="POST")',
+            '        with urllib.request.urlopen(req, timeout=6) as r:',
+            '            res = json.loads(r.read().decode() or "{}")',
+            '            print(f"[{ts()}] [PRODUCER] 📤 ENVIADA seq=#{seq} fila={queue} | host={target_host} | HTTP {r.status} routed={res.get(\'routed\')}")',
+            '    except Exception as e:',
+            '        print(f"[{ts()}] [PRODUCER] ❌ Erro seq=#{seq}: {e}")',
+            '    time.sleep(interval)'
+          ].join('\n');
+
+          const producerDeploy = {
+            apiVersion: 'apps/v1',
+            kind: 'Deployment',
+            metadata: {
+              name,
+              namespace,
+              labels: { app: name, 'sandbox.io/role': 'test-pod', 'sandbox.io/test-target': 'rmq-producer' }
+            },
+            spec: {
+              replicas: Number(data.replicas) || 1,
+              selector: { matchLabels: { app: name } },
+              template: {
+                metadata: { labels: { app: name, 'sandbox.io/role': 'test-pod' } },
+                spec: {
+                  containers: [
+                    {
+                      name: 'producer',
+                      image: data.image || 'python:3.12-alpine',
+                      env: [
+                        { name: 'PYTHONUNBUFFERED', value: '1' },
+                        { name: 'TARGET_HOST', value: targetHost },
+                        { name: 'QUEUE_NAME', value: queueName },
+                        { name: 'INTERVAL_SEC', value: String(intervalSec) }
+                      ],
+                      command: ['python3', '-c', producerScript]
+                    }
+                  ]
+                }
+              }
+            }
+          };
+          manifests.push(producerDeploy);
+          nodeYamlMap[node.id] = yaml.dump(producerDeploy, { indent: 2 });
+          break;
+        }
+
+        if (target === 'rmq-consumer') {
+          const queueName = String(data.queueName || data.envMap?.QUEUE_NAME || 'cross-cluster-events').trim();
+          const consumerScript = [
+            'import urllib.request, base64, json, os, time, datetime',
+            'queue = os.environ["QUEUE_NAME"]',
+            'auth = base64.b64encode(b"guest:guest").decode()',
+            'base = "http://rabbitmq-broker.messaging.svc.cluster.local:15672"',
+            'headers = {"Authorization": f"Basic {auth}", "Content-Type": "application/json"}',
+            'ts = lambda: datetime.datetime.now(datetime.timezone.utc).strftime("%H:%M:%S")',
+            'while True:',
+            '    try:',
+            '        req = urllib.request.Request(f"{base}/api/queues/%2F/{queue}", data=json.dumps({"durable": True}).encode(), headers=headers, method="PUT")',
+            '        with urllib.request.urlopen(req, timeout=5) as r:',
+            '            print(f"[{ts()}] [CONSUMER] ✅ Fila \'{queue}\' pronta no RabbitMQ local (HTTP {r.status})")',
+            '            break',
+            '    except Exception as e:',
+            '        print(f"[{ts()}] [CONSUMER] ⏳ Aguardando RabbitMQ local: {e}")',
+            '        time.sleep(2)',
+            'while True:',
+            '    try:',
+            '        body = json.dumps({"count": 10, "ackmode": "ack_requeue_false", "encoding": "auto"}).encode()',
+            '        req = urllib.request.Request(f"{base}/api/queues/%2F/{queue}/get", data=body, headers=headers, method="POST")',
+            '        with urllib.request.urlopen(req, timeout=5) as r:',
+            '            msgs = json.loads(r.read().decode() or "[]")',
+            '            for m in msgs:',
+            '                print(f"[{ts()}] [CONSUMER] 📥 RECEBIDA fila={queue} | payload={m.get(\'payload\')}")',
+            '    except Exception as e:',
+            '        print(f"[{ts()}] [CONSUMER] ⚠️ Erro ao consumir: {e}")',
+            '    time.sleep(2)'
+          ].join('\n');
+
+          const consumerDeploy = {
+            apiVersion: 'apps/v1',
+            kind: 'Deployment',
+            metadata: {
+              name,
+              namespace,
+              labels: { app: name, 'sandbox.io/role': 'test-pod', 'sandbox.io/test-target': 'rmq-consumer' }
+            },
+            spec: {
+              replicas: Number(data.replicas) || 1,
+              selector: { matchLabels: { app: name } },
+              template: {
+                metadata: { labels: { app: name, 'sandbox.io/role': 'test-pod' } },
+                spec: {
+                  containers: [
+                    {
+                      name: 'consumer',
+                      image: data.image || 'python:3.12-alpine',
+                      env: [
+                        { name: 'PYTHONUNBUFFERED', value: '1' },
+                        { name: 'QUEUE_NAME', value: queueName }
+                      ],
+                      command: ['python3', '-c', consumerScript]
+                    }
+                  ]
+                }
+              }
+            }
+          };
+          manifests.push(consumerDeploy);
+          nodeYamlMap[node.id] = yaml.dump(consumerDeploy, { indent: 2 });
+          break;
+        }
+
+        summary.services++;
+        const pyServer = [
+          'import http.server, json, time, urllib.request',
+          'START = time.time()',
+          'REQS = 0',
+          'def probe(url, method="GET", body=None, headers=None):',
+          '  try:',
+          '    req = urllib.request.Request(url, data=body, headers=headers or {}, method=method)',
+          '    with urllib.request.urlopen(req, timeout=3) as r:',
+          '      return {"ok": True, "status": r.status}',
+          '  except Exception as e:',
+          '    return {"ok": False, "error": str(e)}',
+          'class H(http.server.BaseHTTPRequestHandler):',
+          '  def do_GET(self):',
+          '    global REQS; REQS += 1',
+          '    if self.path == "/metrics":',
+          '      body = f"sandbox_test_requests_total {REQS}\\nsandbox_test_uptime_seconds {int(time.time()-START)}\\n".encode()',
+          '      self.send_response(200); self.send_header("Content-Type", "text/plain"); self.end_headers(); self.wfile.write(body); return',
+          '    res = {"pod": "' + name + '", "target": "' + target + '", "path": self.path, "status": "ok"}',
+          '    if self.path in ("/test/all", "/test/rabbitmq"):',
+          '      res["rabbitmq"] = probe("http://rabbitmq-broker.messaging.svc.cluster.local:15672/api/overview")',
+          '    if self.path in ("/test/all", "/test/rocketchat"):',
+          '      res["rocketchat"] = probe("http://rocketchat.chatops.svc.cluster.local:3000/api/info")',
+          '    if self.path in ("/test/all", "/test/alertmanager"):',
+          '      res["alertmanager"] = probe("http://alertmanager.monitoring.svc.cluster.local:9093/-/healthy")',
+          '    if self.path in ("/test/all", "/test/prometheus"):',
+          '      res["prometheus"] = probe("http://prometheus.monitoring.svc.cluster.local:9090/-/healthy")',
+          '    out = json.dumps(res).encode()',
+          '    self.send_response(200); self.send_header("Content-Type", "application/json"); self.end_headers(); self.wfile.write(out)',
+          `http.server.HTTPServer(("0.0.0.0", ${testPort}), H).serve_forever()`
+        ].join('\n');
+
+        const testDeploy = {
+          apiVersion: 'apps/v1',
+          kind: 'Deployment',
+          metadata: {
+            name,
+            namespace,
+            labels: { app: name, 'sandbox.io/role': 'test-pod', 'sandbox.io/test-target': target }
+          },
+          spec: {
+            replicas: Number(data.replicas) || 1,
+            selector: { matchLabels: { app: name } },
+            template: {
+              metadata: {
+                labels: { app: name, 'sandbox.io/role': 'test-pod' },
+                annotations: {
+                  'prometheus.io/scrape': 'true',
+                  'prometheus.io/port': String(testPort),
+                  'prometheus.io/path': '/metrics'
+                }
+              },
+              spec: {
+                containers: [
+                  {
+                    name: 'tester',
+                    image: data.image || 'python:3.12-alpine',
+                    command: ['python3', '-c', pyServer],
+                    ports: [{ name: 'http', containerPort: testPort }]
+                  }
+                ]
+              }
+            }
+          }
+        };
+
+        const testService = {
+          apiVersion: 'v1',
+          kind: 'Service',
+          metadata: {
+            name,
+            namespace,
+            labels: { app: name, 'sandbox.io/role': 'test-pod' }
+          },
+          spec: {
+            type: 'ClusterIP',
+            selector: { app: name },
+            ports: [{ name: 'http', port: testPort, targetPort: testPort }]
+          }
+        };
+
+        manifests.push(testDeploy, testService);
+        nodeYamlMap[node.id] = [testDeploy, testService].map(m => yaml.dump(m, { indent: 2 })).join('---\n');
+        break;
+      }
+
+      case 'gateway': {
+        summary.ingress++;
+        const gwClass = data.gatewayClassName || 'kgateway';
+        const gwPort = Number(data.port) || 80;
+        const gwProtocol = data.protocol || 'HTTP';
+
+        const gatewayManifest = {
+          apiVersion: 'gateway.networking.k8s.io/v1',
+          kind: 'Gateway',
+          metadata: {
+            name,
+            namespace,
+            labels: {
+              'app.kubernetes.io/managed-by': 'k8s-visual-sandbox'
+            }
+          },
+          spec: {
+            gatewayClassName: gwClass,
+            listeners: [
+              {
+                name: gwProtocol.toLowerCase(),
+                protocol: gwProtocol,
+                port: gwPort,
+                allowedRoutes: {
+                  namespaces: {
+                    from: 'All'
+                  }
+                }
+              }
+            ]
+          }
+        };
+
+        manifests.push(gatewayManifest);
+        nodeYamlMap[node.id] = yaml.dump(gatewayManifest, { indent: 2 });
+        break;
+      }
+
+      case 'httproute': {
+        summary.ingress++;
+        const connectedNodes = getNeighbors(node.id);
+        const connectedGw = connectedNodes.find(n => n.data.type === 'gateway');
+        const connectedSvc = connectedNodes.find(
+          n => n.data.type === 'service' || n.data.type === 'headless-service'
+        );
+
+        const parentName = connectedGw?.data?.name || data.parentGateway || 'sandbox-gateway';
+        const parentNamespace = connectedGw?.data?.namespace || data.parentNamespace || 'kgateway-system';
+        const serviceName = connectedSvc?.data?.name || data.backendService || 'my-service';
+        const resolveHttpPort = (svc: Node | undefined, fallback: number): number => {
+          if (!svc) return fallback;
+          const extra: any[] = Array.isArray(svc.data?.extraPorts) ? svc.data.extraPorts : [];
+          const namedHttp = extra.find(p =>
+            /^(http|https|web|ui|management|mgmt|api)$/i.test(String(p.name || '')) ||
+            [80, 8080, 3000, 15672, 9090, 9093].includes(Number(p.port))
+          );
+          if (namedHttp?.port) return Number(namedHttp.port);
+          const rawPort = Number(svc.data?.port) || fallback;
+          if (rawPort === 5672 && (svc.data?.name || '').toLowerCase().includes('rabbit')) return 15672;
+          return rawPort;
+        };
+        const explicitPort = Number(data.backendPort);
+        const servicePort =
+          explicitPort && explicitPort !== 80
+            ? explicitPort === 5672 && serviceName.toLowerCase().includes('rabbit')
+              ? 15672
+              : explicitPort
+            : connectedSvc
+            ? resolveHttpPort(connectedSvc, 80)
+            : explicitPort || 80;
+        const routePath = data.path || '/';
+        const hostname = data.hostname ? String(data.hostname).trim() : '';
+        const allHostnames: string[] = Array.isArray(data.hostnames) && data.hostnames.length > 0
+          ? data.hostnames.map((h: any) => String(h).trim()).filter(Boolean)
+          : hostname
+            ? [hostname]
+            : [];
+        const isCrossCluster =
+          Boolean(data.isCrossCluster) ||
+          data.backendKind === 'Backend' ||
+          String(data.backendGroup || '').includes('kgateway');
+
+        const backendRefObj: any = isCrossCluster
+          ? {
+              group: data.backendGroup || 'gateway.kgateway.dev',
+              kind: data.backendKind || 'Backend',
+              name: data.backendService || serviceName
+            }
+          : {
+              name: serviceName,
+              port: servicePort
+            };
+
+        const httpRouteManifest: any = {
+          apiVersion: 'gateway.networking.k8s.io/v1',
+          kind: 'HTTPRoute',
+          metadata: {
+            name,
+            namespace,
+            ...(isCrossCluster
+              ? {
+                  labels: {
+                    'app.kubernetes.io/managed-by': 'k8s-visual-sandbox',
+                    'k8s-visual-sandbox/cross-cluster': 'true',
+                    ...(data.targetCluster ? { 'k8s-visual-sandbox/target-cluster': data.targetCluster } : {})
+                  }
+                }
+              : {})
+          },
+          spec: {
+            parentRefs: [
+              {
+                name: parentName,
+                namespace: parentNamespace
+              }
+            ],
+            ...(allHostnames.length > 0 ? { hostnames: allHostnames } : {}),
+            rules: [
+              {
+                matches: [
+                  {
+                    path: {
+                      type: 'PathPrefix',
+                      value: routePath
+                    }
+                  }
+                ],
+                backendRefs: [backendRefObj]
+              }
+            ]
+          }
+        };
+
+        manifests.push(httpRouteManifest);
+        nodeYamlMap[node.id] = yaml.dump(httpRouteManifest, { indent: 2 });
         break;
       }
 

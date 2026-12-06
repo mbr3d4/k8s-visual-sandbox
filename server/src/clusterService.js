@@ -2,8 +2,23 @@ import { exec, spawn } from 'child_process';
 import { promisify } from 'util';
 import fs from 'fs/promises';
 import path from 'path';
+import {
+  gitopsService,
+  GITOPS_NAMESPACE,
+  GITEA_USER,
+  GITEA_PASS,
+  GITEA_REPO,
+  ARGOCD_APP_NAME,
+  ARGOCD_NAMESPACE
+} from './gitopsService.js';
 
 const execAsync = promisify(exec);
+
+const GATEWAY_API_CRD_URL =
+  'https://github.com/kubernetes-sigs/gateway-api/releases/download/v1.4.0/standard-install.yaml';
+const KGATEWAY_VERSION = 'v2.5.2';
+const KGATEWAY_NAMESPACE = 'kgateway-system';
+const DEFAULT_GATEWAY_NAME = 'sandbox-gateway';
 
 export class ClusterService {
   constructor() {
@@ -26,6 +41,7 @@ export class ClusterService {
       docker: false,
       kind: false,
       kubectl: false,
+      helm: false,
       dockerDetails: ''
     };
 
@@ -47,6 +63,11 @@ export class ClusterService {
       checks.kubectl = true;
     } catch {}
 
+    try {
+      await execAsync('helm version --short');
+      checks.helm = true;
+    } catch {}
+
     return checks;
   }
 
@@ -62,6 +83,8 @@ export class ClusterService {
         clusters.map(async name => {
           let status = 'Unknown';
           let nodes = [];
+          let kgatewayInstalled = false;
+          let gitopsInstalled = false;
           try {
             const { stdout: nodesOutput } = await execAsync(
               `kubectl get nodes --context kind-${name} -o json`
@@ -76,6 +99,20 @@ export class ClusterService {
               kubeletVersion: item.status.nodeInfo?.kubeletVersion
             }));
             status = 'Running';
+
+            try {
+              await execAsync(`kubectl get gatewayclass kgateway --context kind-${name} -o name`);
+              kgatewayInstalled = true;
+            } catch {
+              kgatewayInstalled = false;
+            }
+
+            try {
+              const gStatus = await gitopsService.getGitOpsStatus(name);
+              gitopsInstalled = Boolean(gStatus.installed);
+            } catch {
+              gitopsInstalled = false;
+            }
           } catch {
             status = 'Degraded / Unreachable';
           }
@@ -85,6 +122,8 @@ export class ClusterService {
             context: `kind-${name}`,
             status,
             nodes,
+            kgatewayInstalled,
+            gitopsInstalled,
             isActive: this.activeCluster === name
           };
         })
@@ -108,7 +147,7 @@ export class ClusterService {
       throw new Error('Nome de cluster inválido. Use apenas letras minúsculas, números e traços.');
     }
 
-    const { workers = 1, configYaml = null } = options;
+    const { workers = 1, configYaml = null, installKgateway = true, installGitOps = true } = options;
     let configArgs = '';
 
     if (configYaml) {
@@ -131,13 +170,108 @@ export class ClusterService {
     }
 
     const cmd = `kind create cluster --name ${name} ${configArgs}`;
-    const { stdout, stderr } = await execAsync(cmd);
+    const { stdout, stderr } = await execAsync(cmd, { maxBuffer: 10 * 1024 * 1024 });
     this.activeCluster = name;
+
+    let kgatewayResult = null;
+    if (installKgateway) {
+      try {
+        kgatewayResult = await this.installKgateway(name);
+      } catch (gwErr) {
+        console.error(`[kgateway] Falha na instalação automática no cluster '${name}':`, gwErr.message);
+        kgatewayResult = {
+          installed: false,
+          error: gwErr.message
+        };
+      }
+    }
+
+    let gitopsResult = null;
+    if (installGitOps) {
+      try {
+        gitopsResult = await gitopsService.installGitOps(name);
+      } catch (gitErr) {
+        console.error(`[gitops] Falha na instalação automática no cluster '${name}':`, gitErr.message);
+        gitopsResult = {
+          installed: false,
+          error: gitErr.message
+        };
+      }
+    }
+
+    const addons = [];
+    if (kgatewayResult?.installed) addons.push(`kgateway (${KGATEWAY_VERSION})`);
+    if (gitopsResult?.installed) addons.push('GitOps (Gitea + ArgoCD)');
 
     return {
       success: true,
-      message: `Cluster '${name}' criado com sucesso!`,
+      message: addons.length > 0
+        ? `Cluster '${name}' criado com ${addons.join(' + ')} pronto!`
+        : `Cluster '${name}' criado com sucesso!`,
+      kgateway: kgatewayResult,
+      gitops: gitopsResult,
       output: stdout || stderr
+    };
+  }
+
+  async installKgateway(clusterName) {
+    const targetCluster = clusterName || this.activeCluster;
+    if (!targetCluster) {
+      throw new Error('Nome do cluster é obrigatório para instalar o kgateway.');
+    }
+
+    const context = `kind-${targetCluster}`;
+    const logs = [];
+
+    // 1. Instalar Kubernetes Gateway API CRDs (canal standard)
+    const { stdout: crdOut } = await execAsync(
+      `kubectl apply --server-side --context ${context} -f ${GATEWAY_API_CRD_URL}`,
+      { maxBuffer: 10 * 1024 * 1024 }
+    );
+    logs.push(crdOut.trim());
+
+    // 2. Instalar kgateway-crds via Helm OCI
+    const { stdout: kgCrdOut } = await execAsync(
+      `helm upgrade -i kgateway-crds oci://cr.kgateway.dev/kgateway-dev/charts/kgateway-crds --kube-context ${context} --create-namespace --namespace ${KGATEWAY_NAMESPACE} --version ${KGATEWAY_VERSION}`,
+      { maxBuffer: 10 * 1024 * 1024 }
+    );
+    logs.push(kgCrdOut.trim());
+
+    // 3. Instalar kgateway Control Plane via Helm OCI
+    const { stdout: kgOut } = await execAsync(
+      `helm upgrade -i kgateway oci://cr.kgateway.dev/kgateway-dev/charts/kgateway --kube-context ${context} --create-namespace --namespace ${KGATEWAY_NAMESPACE} --version ${KGATEWAY_VERSION} --wait --timeout 180s`,
+      { maxBuffer: 10 * 1024 * 1024 }
+    );
+    logs.push(kgOut.trim());
+
+    // 4. Provisionar Gateway padrão pronto para aceitar HTTPRoutes de qualquer namespace
+    const defaultGatewayYaml = `apiVersion: gateway.networking.k8s.io/v1
+kind: Gateway
+metadata:
+  name: ${DEFAULT_GATEWAY_NAME}
+  namespace: ${KGATEWAY_NAMESPACE}
+  labels:
+    app.kubernetes.io/managed-by: k8s-visual-sandbox
+spec:
+  gatewayClassName: kgateway
+  listeners:
+    - name: http
+      protocol: HTTP
+      port: 80
+      allowedRoutes:
+        namespaces:
+          from: All
+`;
+    const gwApply = await this.deployManifests(targetCluster, defaultGatewayYaml);
+    logs.push((gwApply.output || '').trim());
+
+    return {
+      installed: true,
+      version: KGATEWAY_VERSION,
+      gatewayName: DEFAULT_GATEWAY_NAME,
+      namespace: KGATEWAY_NAMESPACE,
+      gatewayClassName: 'kgateway',
+      logs: logs.filter(Boolean).join('\n')
     };
   }
 
@@ -206,7 +340,10 @@ export class ClusterService {
       'kube-public',
       'kube-node-lease',
       'local-path-storage',
-      'sandbox-audit'
+      'sandbox-audit',
+      KGATEWAY_NAMESPACE,
+      ARGOCD_NAMESPACE,
+      GITOPS_NAMESPACE
     ]);
 
     try {
@@ -229,14 +366,14 @@ export class ClusterService {
         console.warn('Erro ao obter nós:', e.message);
       }
 
-      // 2. Get User Namespaces
+      // 2. Get User Namespaces + All Real Cluster Namespaces (so Plan Diff never marks existing addons as '+ create')
       let namespaces = [];
+      let allNamespaces = [];
       try {
         const { stdout: nsOut } = await execAsync(`kubectl get namespaces --context ${context} -o json`);
         const nsData = JSON.parse(nsOut);
-        namespaces = (nsData.items || [])
-          .map(ns => ns.metadata.name)
-          .filter(name => !ignoredNamespaces.has(name));
+        allNamespaces = (nsData.items || []).map(ns => ns.metadata.name);
+        namespaces = allNamespaces.filter(name => !ignoredNamespaces.has(name));
       } catch (e) {
         console.warn('Erro ao obter namespaces:', e.message);
       }
@@ -273,13 +410,113 @@ export class ClusterService {
             item.status?.phase ||
             (item.kind === 'Deployment' || item.kind === 'StatefulSet'
               ? `${item.status?.readyReplicas || 0}/${item.spec?.replicas || 1} Ready`
-              : 'Active')
+              : 'Active'),
+          health:
+            (item.kind === 'Deployment' || item.kind === 'StatefulSet') &&
+            (item.spec?.replicas ?? 1) > 0 &&
+            (item.status?.readyReplicas || 0) < (item.spec?.replicas || 1)
+              ? 'error'
+              : 'ok',
+          healthReason:
+            (item.kind === 'Deployment' || item.kind === 'StatefulSet') &&
+            (item.spec?.replicas ?? 1) > 0 &&
+            (item.status?.readyReplicas || 0) < (item.spec?.replicas || 1)
+              ? `Apenas ${item.status?.readyReplicas || 0}/${item.spec?.replicas || 1} réplica(s) pronta(s) no cluster.`
+              : ''
         }));
+
+      // 4. Query Gateway API resources (Gateway & HTTPRoute) across namespaces (including kgateway-system)
+      try {
+        const { stdout: gwOut } = await execAsync(
+          `kubectl get gateways.gateway.networking.k8s.io,httproutes.gateway.networking.k8s.io ${nsArg} --context ${context} -o json`,
+          { maxBuffer: 5 * 1024 * 1024 }
+        );
+        const gwData = JSON.parse(gwOut);
+        for (const gwItem of gwData.items || []) {
+          let health = 'ok';
+          let healthReason = '';
+          let statusStr = 'Active';
+
+          if (gwItem.kind === 'HTTPRoute') {
+            const parentConds = (gwItem.status?.parents || []).flatMap(p => p.conditions || []);
+            const badCond = parentConds.find(c => (c.type === 'ResolvedRefs' || c.type === 'Accepted') && c.status !== 'True');
+            if (badCond) {
+              health = 'error';
+              healthReason = badCond.message || `${badCond.type}=${badCond.status} (${badCond.reason || 'Error'})`;
+              statusStr = `BROKEN: ${badCond.type}=${badCond.status}`;
+            } else if (parentConds.length > 0) {
+              statusStr = 'Accepted: True';
+            }
+          } else {
+            const conds = gwItem.status?.conditions || [];
+            const badCond = conds.find(c => (c.type === 'Programmed' || c.type === 'Accepted') && c.status !== 'True');
+            const okCond = conds.find(c => (c.type === 'Programmed' || c.type === 'Accepted') && c.status === 'True');
+            if (badCond) {
+              health = 'error';
+              healthReason = badCond.message || `${badCond.type}=${badCond.status}`;
+              statusStr = `BROKEN: ${badCond.type}=${badCond.status}`;
+            } else if (okCond) {
+              statusStr = `${okCond.type}: True`;
+            }
+          }
+
+          items.push({
+            kind: gwItem.kind,
+            name: gwItem.metadata.name,
+            namespace: gwItem.metadata.namespace,
+            labels: gwItem.metadata.labels || {},
+            annotations: gwItem.metadata.annotations || {},
+            spec: gwItem.spec,
+            status: statusStr,
+            health,
+            healthReason
+          });
+        }
+      } catch {
+        // Cluster sem CRDs da Gateway API instalados — ignora silenciosamente
+      }
+
+      // 5. Query Native GitOps Summary Resources (1 clean card for Gitea + 1 clean card for ArgoCD, hiding ~30 internal plumbing objects)
+      const nativeGitOpsTargets = [
+        { ns: GITOPS_NAMESPACE, name: 'gitea', role: 'gitea' },
+        { ns: ARGOCD_NAMESPACE, name: 'argocd-server', role: 'argocd' }
+      ];
+      for (const target of nativeGitOpsTargets) {
+        if (namespace !== 'all' && namespace !== target.ns) continue;
+        try {
+          const { stdout: depOut } = await execAsync(
+            `kubectl get deployment ${target.name} -n ${target.ns} --context ${context} -o json`
+          );
+          const dep = JSON.parse(depOut);
+          const ready = dep.status?.readyReplicas || 0;
+          const desired = dep.spec?.replicas || 1;
+          items.push({
+            kind: 'Deployment',
+            name: dep.metadata.name,
+            namespace: dep.metadata.namespace,
+            labels: {
+              ...(dep.metadata.labels || {}),
+              'sandbox.io/native-addon': target.role
+            },
+            annotations: dep.metadata.annotations || {},
+            spec: dep.spec,
+            status: `${ready}/${desired} Ready`,
+            health: ready < desired ? 'warn' : 'ok',
+            healthReason:
+              ready < desired
+                ? `Apenas ${ready}/${desired} réplica(s) pronta(s) no cluster.`
+                : ''
+          });
+        } catch {
+          // Addon GitOps não instalado neste cluster
+        }
+      }
 
       return {
         cluster: targetCluster,
         namespace,
         namespaces,
+        allNamespaces,
         nodes,
         items
       };
@@ -290,36 +527,133 @@ export class ClusterService {
 
   async getLogs(clusterName, { namespace = 'default', target = '' }) {
     const targetCluster = clusterName || this.activeCluster;
-    const context = `kind-${targetCluster}`;
-    try {
-      let stdout = '';
-      let stderr = '';
-      try {
-        const res = await execAsync(
-          `kubectl logs deployment/${target} -n ${namespace} --context ${context} --tail=100`
-        );
-        stdout = res.stdout;
-        stderr = res.stderr;
-      } catch {
-        const res = await execAsync(
-          `kubectl logs ${target} -n ${namespace} --context ${context} --tail=100`
-        );
-        stdout = res.stdout;
-        stderr = res.stderr;
-      }
-
-      return {
-        target,
-        namespace,
-        logs: stdout || stderr || 'Nenhum log retornado.'
-      };
-    } catch (err) {
-      return {
-        target,
-        namespace,
-        logs: `Erro ao obter logs: ${err.message}`
-      };
+    if (!targetCluster) {
+      return { exists: false, target, namespace, logs: '', reason: 'Nenhum cluster ativo selecionado.' };
     }
+    const context = `kind-${targetCluster}`;
+    const attempts = [
+      `kubectl logs deployment/${target} -n ${namespace} --context ${context} --tail=100`,
+      `kubectl logs pod/${target} -n ${namespace} --context ${context} --tail=100`,
+      `kubectl logs -l app=${target} -n ${namespace} --context ${context} --tail=100 --all-containers=true`,
+      `kubectl logs -l gateway.networking.k8s.io/gateway-name=${target} -n ${namespace} --context ${context} --tail=100 --all-containers=true`
+    ];
+
+    for (const cmd of attempts) {
+      try {
+        const res = await execAsync(cmd, { maxBuffer: 5 * 1024 * 1024 });
+        const rawOut = (res.stdout || res.stderr || '').trim();
+        // -l selector returns exit 0 with empty stdout or "No resources found" when no pods match
+        if (cmd.includes(' -l ') && (!rawOut || /no resources found/i.test(rawOut))) continue;
+        // Strip ANSI escape codes for clean UI rendering
+        const out = rawOut.replace(/\x1b\[[0-9;]*[a-zA-Z]/g, '');
+        return {
+          exists: true,
+          target,
+          namespace,
+          logs: out || '(O recurso está rodando no cluster, mas ainda não emitiu linhas de log.)'
+        };
+      } catch {
+        // try next strategy
+      }
+    }
+
+    // Check if the resource actually exists as a non-pod object (Service, ConfigMap, Secret, HTTPRoute, Gateway, RabbitMQ definitions)
+    const nonPodChecks = [
+      { kind: 'Service', cmd: `kubectl get service/${target} -n ${namespace} --context ${context} -o name` },
+      { kind: 'ConfigMap', cmd: `kubectl get configmap/${target} -n ${namespace} --context ${context} -o name` },
+      { kind: 'Secret', cmd: `kubectl get secret/${target} -n ${namespace} --context ${context} -o name` },
+      { kind: 'HTTPRoute', cmd: `kubectl get httproute.gateway.networking.k8s.io/${target} -n ${namespace} --context ${context} -o name` },
+      { kind: 'Gateway', cmd: `kubectl get gateway.gateway.networking.k8s.io/${target} -n ${namespace} --context ${context} -o name` },
+      { kind: 'ConfigMap (rabbitmq-broker-definitions)', cmd: `kubectl get configmap/rabbitmq-broker-definitions -n ${namespace} --context ${context} -o name` },
+      { kind: 'ConfigMap (rabbitmq-definitions)', cmd: `kubectl get configmap/rabbitmq-definitions -n ${namespace} --context ${context} -o name` }
+    ];
+    for (const chk of nonPodChecks) {
+      if (chk.kind.includes('definitions') && !String(target).toLowerCase().startsWith('rabbitmq-')) continue;
+      try {
+        await execAsync(chk.cmd);
+        return {
+          exists: false,
+          resourceExists: true,
+          resourceKind: chk.kind,
+          target,
+          namespace,
+          logs: '',
+          reason: `O recurso '${namespace}/${target}' EXISTE no cluster como ${chk.kind}, porém este tipo de objeto Kubernetes não gera logs de container. Consulte a aba Describe para inspecionar seu estado e eventos.`
+        };
+      } catch {
+        // not this kind
+      }
+    }
+
+    return {
+      exists: false,
+      resourceExists: false,
+      target,
+      namespace,
+      logs: '',
+      reason: `O recurso '${namespace}/${target}' ainda não existe no cluster '${targetCluster}'. Aplique no cluster primeiro.`
+    };
+  }
+
+  async describeResource(clusterName, { namespace = 'default', target = '', nodeType = '' }) {
+    const targetCluster = clusterName || this.activeCluster;
+    if (!targetCluster) {
+      return { exists: false, target, namespace, describe: '', reason: 'Nenhum cluster ativo selecionado.' };
+    }
+    const context = `kind-${targetCluster}`;
+    const typeLower = String(nodeType || '').toLowerCase();
+
+    const kindMap = {
+      deployment: ['deployment', 'pod'],
+      'test-pod': ['deployment', 'service', 'pod'],
+      'rabbitmq-broker': ['deployment', 'service'],
+      service: ['service'],
+      'headless-service': ['service'],
+      configmap: ['configmap'],
+      secret: ['secret'],
+      gateway: ['gateway.gateway.networking.k8s.io'],
+      httproute: ['httproute.gateway.networking.k8s.io'],
+      ingress: ['ingress'],
+      pod: ['pod'],
+      prometheusrule: ['configmap'],
+      recordingrule: ['configmap'],
+      'rocketchat-webhook': ['configmap']
+    };
+
+    const isRabbitEntity = ['rabbitmq-vhost', 'rabbitmq-exchange', 'rabbitmq-queue', 'rabbitmq-policy', 'rabbitmq-user'].includes(typeLower);
+    const effectiveTarget = isRabbitEntity ? 'rabbitmq-broker-definitions' : target;
+    const candidates = isRabbitEntity
+      ? ['configmap']
+      : kindMap[typeLower] || ['deployment', 'service', 'configmap', 'secret', 'gateway.gateway.networking.k8s.io', 'httproute.gateway.networking.k8s.io', 'pod'];
+
+    for (const k of candidates) {
+      try {
+        const { stdout } = await execAsync(
+          `kubectl describe ${k}/${effectiveTarget} -n ${namespace} --context ${context}`,
+          { maxBuffer: 5 * 1024 * 1024 }
+        );
+        const clean = (stdout || '').replace(/\x1b\[[0-9;]*[a-zA-Z]/g, '').trim();
+        if (clean) {
+          return {
+            exists: true,
+            kind: k,
+            target: effectiveTarget,
+            namespace,
+            describe: clean
+          };
+        }
+      } catch {
+        // try next kind
+      }
+    }
+
+    return {
+      exists: false,
+      target,
+      namespace,
+      describe: '',
+      reason: `O recurso '${namespace}/${target}' ainda não existe no cluster '${targetCluster}'. Aplique no cluster primeiro.`
+    };
   }
 
   async getNetworkDetails(clusterName, { namespace = 'default', serviceName = '' }) {
@@ -407,12 +741,13 @@ export class ClusterService {
     const ignoredNs = new Set(['kube-system', 'kube-public', 'kube-node-lease', 'local-path-storage', 'sandbox-audit']);
 
     try {
+      const bigBuf = { maxBuffer: 20 * 1024 * 1024 };
       const [nodesOut, svcsOut, depsOut, cmsOut, secretsOut] = await Promise.all([
-        execAsync(`kubectl get nodes --context ${context} -o json`).catch(() => ({ stdout: '{}' })),
-        execAsync(`kubectl get svc -A --context ${context} -o json`).catch(() => ({ stdout: '{}' })),
-        execAsync(`kubectl get deployments -A --context ${context} -o json`).catch(() => ({ stdout: '{}' })),
-        execAsync(`kubectl get configmaps -A --context ${context} -o json`).catch(() => ({ stdout: '{}' })),
-        execAsync(`kubectl get secrets -A --context ${context} -o json`).catch(() => ({ stdout: '{}' }))
+        execAsync(`kubectl get nodes --context ${context} -o json`, bigBuf).catch(() => ({ stdout: '{}' })),
+        execAsync(`kubectl get svc -A --context ${context} -o json`, bigBuf).catch(() => ({ stdout: '{}' })),
+        execAsync(`kubectl get deployments -A --context ${context} -o json`, bigBuf).catch(() => ({ stdout: '{}' })),
+        execAsync(`kubectl get configmaps -A --context ${context} -o json`, bigBuf).catch(() => ({ stdout: '{}' })),
+        execAsync(`kubectl get secrets -A --context ${context} -o json`, bigBuf).catch(() => ({ stdout: '{}' }))
       ]);
 
       const nodesJson = JSON.parse(nodesOut.stdout || '{}');
@@ -496,7 +831,14 @@ export class ClusterService {
         } catch {}
       }
 
-      const rawEndpoints = services.map(svc => {
+      const visibleServices = services.filter(svc => {
+        const ns = svc.metadata.namespace;
+        const name = svc.metadata.name;
+        if (ns === ARGOCD_NAMESPACE && name !== 'argocd-server') return false;
+        return true;
+      });
+
+      const rawEndpoints = visibleServices.map(svc => {
         const ns = svc.metadata.namespace;
         const name = svc.metadata.name;
         const svcType = svc.spec.type || 'ClusterIP';
@@ -550,6 +892,14 @@ export class ClusterService {
           category = 'Cache / Dados';
           displayTitle = 'Redis';
           isHttp = false;
+        } else if (low.includes('gitea')) {
+          kind = 'gitea';
+          category = 'GitOps';
+          displayTitle = 'Gitea (Git Interno)';
+        } else if (name.toLowerCase() === 'argocd-server') {
+          kind = 'argocd';
+          category = 'GitOps';
+          displayTitle = 'ArgoCD GitOps';
         } else if (low.includes('postgres')) {
           kind = 'postgres';
           category = 'Banco de Dados';
@@ -557,10 +907,12 @@ export class ClusterService {
           isHttp = false;
         }
 
-        // Choose primary web/UI port (for RabbitMQ prefer 15672 management UI!)
+        // Choose primary web/UI port (for RabbitMQ prefer 15672 management UI; for ArgoCD prefer 80 HTTP!)
         const primaryPortObj =
           kind === 'rabbitmq'
             ? ports.find(p => p.port === 15672 || (p.name || '').includes('mgmt')) || ports[0]
+            : kind === 'argocd'
+            ? ports.find(p => p.port === 80 || p.name === 'http') || ports[0]
             : ports[0];
 
         const port = primaryPortObj?.port || 80;
@@ -583,7 +935,9 @@ export class ClusterService {
           rabbitmq: 15672,
           mongodb: 27017,
           redis: 6379,
-          postgres: 5432
+          postgres: 5432,
+          gitea: 3005,
+          argocd: 8085
         };
         const suggestedLocalPort = defaultLocalPortMap[kind] || (port < 1024 ? port + 8000 : port);
         const portForwardCmd = `kubectl port-forward svc/${name} -n ${ns} --context ${context} ${suggestedLocalPort}:${port}`;
@@ -702,6 +1056,40 @@ export class ClusterService {
           }
           if (metricsPort && nodeIp && metricsPort.nodePort) {
             extraLinks.push({ label: 'Métricas Prometheus', url: `http://${nodeIp}:${metricsPort.nodePort}/metrics` });
+          }
+        } else if (kind === 'gitea') {
+          credentials.push({
+            label: 'Admin GitOps (Gitea)',
+            username: GITEA_USER,
+            password: GITEA_PASS,
+            note: `Repositório de manifestos: ${GITEA_USER}/${GITEA_REPO}`
+          });
+          if (url) {
+            extraLinks.push({ label: `Repo ${GITEA_REPO}`, url: `${url}/${GITEA_USER}/${GITEA_REPO}` });
+            extraLinks.push({ label: 'Commits', url: `${url}/${GITEA_USER}/${GITEA_REPO}/commits/branch/main` });
+          }
+        } else if (kind === 'argocd') {
+          const argoPass = secretDataMap.get(`${ARGOCD_NAMESPACE}/argocd-initial-admin-secret`)?.password || '';
+          const customCreds = secretDataMap.get(`${ARGOCD_NAMESPACE}/sandbox-argocd-credentials`);
+          credentials.push({
+            label: 'Admin ArgoCD',
+            username: customCreds?.adminUser || 'admin',
+            password: customCreds?.adminPassword || argoPass || '(ver Secret argocd-initial-admin-secret)',
+            note: `Application gerenciada: ${ARGOCD_APP_NAME}`
+          });
+          if (customCreds?.customUser) {
+            credentials.push({
+              label: 'Usuário GitOps (Admin RBAC)',
+              username: customCreds.customUser,
+              password: customCreds.customPassword || '',
+              note: customCreds.customRole || 'role:admin (apiKey, login)'
+            });
+          }
+          if (url) {
+            extraLinks.push({
+              label: `App ${ARGOCD_APP_NAME}`,
+              url: `${url}/applications/${ARGOCD_NAMESPACE}/${ARGOCD_APP_NAME}`
+            });
           }
         } else if (kind === 'mongodb') {
           const hostStr = activePf ? `localhost:${activePf.localPort}` : internalDns;

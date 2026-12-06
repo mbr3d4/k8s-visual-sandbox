@@ -8,6 +8,13 @@ import { fileURLToPath } from 'url';
 import { ClusterService } from './clusterService.js';
 import { AuditService } from './auditService.js';
 import { AiPipelineService } from './aiPipeline.js';
+import {
+  getMultiClusterTopology,
+  connectClusters,
+  disconnectClusters,
+  testCrossClusterLink
+} from './multiClusterService.js';
+import { gitopsService } from './gitopsService.js';
 
 const execAsync = promisify(exec);
 
@@ -45,8 +52,13 @@ app.get('/api/clusters', async (req, res) => {
 
 app.post('/api/clusters', async (req, res) => {
   try {
-    const { name, workers, configYaml } = req.body;
-    const result = await clusterService.createCluster(name, { workers, configYaml });
+    const { name, workers, configYaml, installKgateway = true, installGitOps = true } = req.body;
+    const result = await clusterService.createCluster(name, {
+      workers,
+      configYaml,
+      installKgateway,
+      installGitOps
+    });
     res.status(201).json(result);
   } catch (err) {
     res.status(400).json({ error: err.message });
@@ -67,6 +79,48 @@ app.post('/api/clusters/:name/active', (req, res) => {
   res.json(result);
 });
 
+app.post('/api/clusters/:name/kgateway', async (req, res) => {
+  try {
+    const result = await clusterService.installKgateway(req.params.name);
+    res.json({ success: true, ...result });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// GitOps (Gitea + ArgoCD) Routes
+app.get('/api/clusters/:name/gitops', async (req, res) => {
+  try {
+    const history = await gitopsService.getHistory(req.params.name);
+    res.json(history);
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.post('/api/clusters/:name/gitops/install', async (req, res) => {
+  try {
+    const result = await gitopsService.installGitOps(req.params.name);
+    res.json({ success: true, ...result });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.post('/api/clusters/:name/gitops/rollback', async (req, res) => {
+  try {
+    const { commitSha, reason } = req.body || {};
+    const result = await gitopsService.rollbackCommit({
+      clusterName: req.params.name,
+      commitSha,
+      reason: reason || 'Rollback solicitado pelo operador via Safety Gate'
+    });
+    res.json(result);
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
 app.get('/api/clusters/:name/resources', async (req, res) => {
   try {
     const namespace = req.query.namespace || 'all';
@@ -84,6 +138,16 @@ app.get('/api/clusters/:name/logs', async (req, res) => {
     res.json(logs);
   } catch (err) {
     res.status(500).json({ error: err.message });
+  }
+});
+
+app.get('/api/clusters/:name/describe', async (req, res) => {
+  try {
+    const { namespace, target, type } = req.query;
+    const data = await clusterService.describeResource(req.params.name, { namespace, target, nodeType: type });
+    res.json(data);
+  } catch (err) {
+    res.status(500).json({ exists: false, error: err.message });
   }
 });
 
@@ -277,6 +341,52 @@ app.post('/api/ai/advise', async (req, res) => {
   }
 });
 
+app.post('/api/ai/validate-yaml', async (req, res) => {
+  try {
+    const { nodeId, editedYaml = '', nodes = [], edges = [] } = req.body || {};
+    const result = await aiPipeline.validateManualYaml({
+      nodeId,
+      editedYaml,
+      nodes,
+      edges
+    });
+    res.json(result);
+  } catch (err) {
+    res.status(500).json({ valid: false, errors: [err.message], warnings: [], impacts: [], propagations: [], syncedNodeData: {} });
+  }
+});
+
+app.post('/api/ai/chat', async (req, res) => {
+  try {
+    const { cluster, message = '', nodes = [], edges = [] } = req.body || {};
+    const result = await aiPipeline.chatWithSandbox({
+      cluster: cluster || clusterService.activeCluster,
+      message,
+      nodes,
+      edges
+    });
+    res.json(result);
+  } catch (err) {
+    res.status(500).json({ reply: `Erro no Chat IA: ${err.message}`, actions: [], clientCommand: null });
+  }
+});
+
+app.post('/api/ai/analyze-logs', async (req, res) => {
+  try {
+    const { cluster, namespace = 'default', target = '', logs = '', mode = 'logs' } = req.body || {};
+    const result = await aiPipeline.analyzePodLogs({
+      cluster: cluster || clusterService.activeCluster,
+      namespace,
+      target,
+      logs,
+      mode
+    });
+    res.json(result);
+  } catch (err) {
+    res.status(500).json({ status: 'error', summary: `Erro ao analisar: ${err.message}`, findings: [] });
+  }
+});
+
 app.post('/api/ai/advise-stream', async (req, res) => {
   const { cluster, nodes = [], edges = [], triggerNodeId = null, useLlm = true } = req.body || {};
 
@@ -319,7 +429,15 @@ app.post('/api/ai/advise-stream', async (req, res) => {
 });
 
 app.post('/api/ai/pipeline', async (req, res) => {
-  const { cluster, manifests, nodes = [], edges = [], mode = 'full' } = req.body || {};
+  const {
+    cluster,
+    manifests,
+    nodes = [],
+    edges = [],
+    mode = 'full',
+    deployStrategy = 'auto',
+    autoRollback = false
+  } = req.body || {};
 
   res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
   res.setHeader('Cache-Control', 'no-cache, no-transform');
@@ -340,7 +458,9 @@ app.post('/api/ai/pipeline', async (req, res) => {
         manifestsYaml: manifests || '',
         nodes,
         edges,
-        mode
+        mode,
+        deployStrategy,
+        autoRollback
       },
       emit
     );
@@ -431,6 +551,43 @@ app.post('/api/terminal/exec', async (req, res) => {
       exitCode: err.code ?? 1,
       durationMs: Date.now() - startedAt
     });
+  }
+});
+
+// === MULTI-CLUSTER (Gateway API / kgateway Cross-Cluster) ===
+app.get('/api/multicluster/topology', async (req, res) => {
+  try {
+    const topo = await getMultiClusterTopology(clusterService);
+    res.json(topo);
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.post('/api/multicluster/connect', async (req, res) => {
+  try {
+    const result = await connectClusters(clusterService, req.body || {});
+    res.json(result);
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
+});
+
+app.post('/api/multicluster/disconnect', async (req, res) => {
+  try {
+    const result = await disconnectClusters(clusterService, req.body || {});
+    res.json(result);
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
+});
+
+app.post('/api/multicluster/test', async (req, res) => {
+  try {
+    const result = await testCrossClusterLink(clusterService, req.body || {});
+    res.json(result);
+  } catch (err) {
+    res.status(400).json({ error: err.message });
   }
 });
 

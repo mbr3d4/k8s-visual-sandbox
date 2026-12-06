@@ -1,4 +1,7 @@
 import React, { useState, useEffect } from 'react';
+import { SuggestionsTab } from './inspector/SuggestionsTab';
+import { LogsTab } from './inspector/LogsTab';
+import { DescribeTab } from './inspector/DescribeTab';
 import {
   X,
   Trash2,
@@ -20,17 +23,20 @@ import {
   KeyRound,
   Eye,
   EyeOff,
-  Globe
+  Globe,
+  Terminal,
+  RefreshCw
 } from 'lucide-react';
-import { Node } from 'reactflow';
+import { Node, Edge } from 'reactflow';
 import { ConnectionSuggestion } from '../engine/autoConnector';
-import { CardAdvisory, ClusterEndpoint } from '../types';
+import { CardAdvisory, CardAdvisoryAction, ClusterEndpoint } from '../types';
 import { RabbitMQInspectorEditor } from './RabbitMQInspectorEditor';
 
 interface InspectorModalProps {
   selectedNode: Node | null;
   allNodes?: Node[];
-  initialTab?: 'props' | 'yaml' | 'suggestions';
+  activeCluster?: string | null;
+  initialTab?: 'props' | 'yaml' | 'suggestions' | 'logs' | 'describe';
   onClose: () => void;
   onUpdateNode: (id: string, updatedData: any) => void;
   onDeleteNode: (id: string) => void;
@@ -39,6 +45,15 @@ interface InspectorModalProps {
   isEvaluatingAi?: boolean;
   onRunAiAdvisor?: (nodeId?: string) => void;
   onApplySuggestion: (s: ConnectionSuggestion) => void;
+  onApplyAdvisoryAction?: (nodeId: string, action: CardAdvisoryAction) => void;
+  onResolveAllCardAdvisories?: (nodeId: string) => void;
+  allEdges?: Edge[];
+  onSaveManualYaml?: (
+    nodeId: string,
+    customYaml: string | undefined,
+    syncedNodeData?: Record<string, any>,
+    propagations?: { nodeId: string; patch: Record<string, any> }[]
+  ) => void;
   nodeYaml?: string;
   endpoint?: ClusterEndpoint | null;
   onOpenAccessPortal?: (serviceId: string) => void;
@@ -47,6 +62,7 @@ interface InspectorModalProps {
 export const InspectorModal: React.FC<InspectorModalProps> = ({
   selectedNode,
   allNodes = [],
+  activeCluster = null,
   initialTab = 'props',
   onClose,
   onUpdateNode,
@@ -56,13 +72,225 @@ export const InspectorModal: React.FC<InspectorModalProps> = ({
   isEvaluatingAi = false,
   onRunAiAdvisor,
   onApplySuggestion,
+  onApplyAdvisoryAction,
+  onResolveAllCardAdvisories,
+  allEdges = [],
+  onSaveManualYaml,
   nodeYaml,
   endpoint,
   onOpenAccessPortal
 }) => {
-  const [activeTab, setActiveTab] = useState<'props' | 'yaml' | 'suggestions'>(initialTab);
+  const [activeTab, setActiveTab] = useState<'props' | 'yaml' | 'suggestions' | 'logs' | 'describe'>(initialTab);
   const [formData, setFormData] = useState<any>(selectedNode ? { ...selectedNode.data } : {});
   const [newKey, setNewKey] = useState('');
+  const [isLoadingLogs, setIsLoadingLogs] = useState(false);
+  const [logsState, setLogsState] = useState<{ exists: boolean; resourceExists?: boolean; resourceKind?: string; logs: string; reason?: string } | null>(null);
+  const [copiedLogs, setCopiedLogs] = useState(false);
+  const [isAnalyzingLogs, setIsAnalyzingLogs] = useState(false);
+  const [logAnalysis, setLogAnalysis] = useState<{
+    status: 'healthy' | 'warning' | 'error';
+    summary: string;
+    findings: { severity: string; title: string; detail: string }[];
+    source?: string;
+  } | null>(null);
+
+  const [isLoadingDescribe, setIsLoadingDescribe] = useState(false);
+  const [describeState, setDescribeState] = useState<{ exists: boolean; kind?: string; describe: string; reason?: string } | null>(null);
+  const [copiedDescribe, setCopiedDescribe] = useState(false);
+  const [isAnalyzingDescribe, setIsAnalyzingDescribe] = useState(false);
+  const [describeAnalysis, setDescribeAnalysis] = useState<{
+    status: 'healthy' | 'warning' | 'error';
+    summary: string;
+    findings: { severity: string; title: string; detail: string }[];
+    source?: string;
+  } | null>(null);
+
+  const fetchCardDescribe = async () => {
+    if (!selectedNode) return;
+    if (!activeCluster) {
+      setDescribeState({
+        exists: false,
+        describe: '',
+        reason: 'Nenhum cluster ativo selecionado.'
+      });
+      return;
+    }
+    const targetName = selectedNode.data?.name || '';
+    const ns = selectedNode.data?.namespace || 'default';
+    const nodeType = selectedNode.data?.type || '';
+    setIsLoadingDescribe(true);
+    try {
+      const res = await fetch(
+        `/api/clusters/${encodeURIComponent(activeCluster)}/describe?namespace=${encodeURIComponent(ns)}&target=${encodeURIComponent(targetName)}&type=${encodeURIComponent(nodeType)}`
+      );
+      const data = await res.json();
+      setDescribeState({
+        exists: Boolean(data.exists),
+        kind: data.kind,
+        describe: data.describe || '',
+        reason: data.reason
+      });
+    } catch (err: any) {
+      setDescribeState({
+        exists: false,
+        describe: '',
+        reason: `Falha ao obter describe: ${err.message}`
+      });
+    } finally {
+      setIsLoadingDescribe(false);
+    }
+  };
+
+  const handleAnalyzeDescribeWithAi = async () => {
+    if (!selectedNode || !describeState?.exists || !describeState.describe) return;
+    setIsAnalyzingDescribe(true);
+    try {
+      const res = await fetch('/api/ai/analyze-logs', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          cluster: activeCluster,
+          namespace: selectedNode.data?.namespace || 'default',
+          target: selectedNode.data?.name || '',
+          logs: describeState.describe,
+          mode: 'describe'
+        })
+      });
+      const data = await res.json();
+      setDescribeAnalysis(data);
+    } catch (err: any) {
+      setDescribeAnalysis({
+        status: 'error',
+        summary: `Falha ao analisar describe: ${err.message}`,
+        findings: []
+      });
+    } finally {
+      setIsAnalyzingDescribe(false);
+    }
+  };
+
+  const handleAnalyzeLogsWithAi = async () => {
+    if (!selectedNode || !logsState?.exists || !logsState.logs) return;
+    setIsAnalyzingLogs(true);
+    try {
+      const res = await fetch('/api/ai/analyze-logs', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          cluster: activeCluster,
+          namespace: selectedNode.data?.namespace || 'default',
+          target: selectedNode.data?.name || '',
+          logs: logsState.logs
+        })
+      });
+      const data = await res.json();
+      setLogAnalysis(data);
+    } catch (err: any) {
+      setLogAnalysis({
+        status: 'error',
+        summary: `Falha ao analisar logs: ${err.message}`,
+        findings: []
+      });
+    } finally {
+      setIsAnalyzingLogs(false);
+    }
+  };
+
+  const fetchCardLogs = async () => {
+    if (!selectedNode) return;
+    if (!activeCluster) {
+      setLogsState({
+        exists: false,
+        logs: '',
+        reason: 'Nenhum cluster ativo selecionado. Os logs não existem pois o recurso não está aplicado no cluster.'
+      });
+      return;
+    }
+    const targetName = selectedNode.data?.name || '';
+    const ns = selectedNode.data?.namespace || 'default';
+    setIsLoadingLogs(true);
+    try {
+      const res = await fetch(
+        `/api/clusters/${encodeURIComponent(activeCluster)}/logs?namespace=${encodeURIComponent(ns)}&target=${encodeURIComponent(targetName)}`
+      );
+      const data = await res.json();
+      setLogsState({
+        exists: Boolean(data.exists),
+        resourceExists: Boolean(data.resourceExists),
+        resourceKind: data.resourceKind,
+        logs: data.logs || '',
+        reason: data.reason
+      });
+    } catch (err: any) {
+      setLogsState({
+        exists: false,
+        logs: '',
+        reason: `Não foi possível consultar logs: ${err.message}`
+      });
+    } finally {
+      setIsLoadingLogs(false);
+    }
+  };
+
+  useEffect(() => {
+    setLogsState(null);
+    setLogAnalysis(null);
+    setDescribeState(null);
+    setDescribeAnalysis(null);
+    if (activeTab === 'logs' && selectedNode) {
+      fetchCardLogs();
+    } else if (activeTab === 'describe' && selectedNode) {
+      fetchCardDescribe();
+    }
+  }, [activeTab, selectedNode?.id, activeCluster]);
+  const [isEditingYaml, setIsEditingYaml] = useState(false);
+  const [yamlDraft, setYamlDraft] = useState('');
+  const [isValidatingYaml, setIsValidatingYaml] = useState(false);
+  const [yamlValidation, setYamlValidation] = useState<{
+    valid: boolean;
+    summary?: string;
+    errors: string[];
+    warnings: string[];
+    impacts: { severity: string; targetName: string; message: string }[];
+    propagations: { nodeId: string; nodeName: string; reason: string; patch: Record<string, any> }[];
+    syncedNodeData: Record<string, any>;
+  } | null>(null);
+
+  useEffect(() => {
+    setIsEditingYaml(false);
+    setYamlValidation(null);
+    setYamlDraft(nodeYaml || '');
+  }, [selectedNode?.id, nodeYaml]);
+
+  const handleValidateEditedYaml = async () => {
+    if (!selectedNode) return;
+    setIsValidatingYaml(true);
+    try {
+      const res = await fetch('/api/ai/validate-yaml', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          nodeId: selectedNode.id,
+          editedYaml: yamlDraft,
+          nodes: allNodes,
+          edges: allEdges
+        })
+      });
+      const data = await res.json();
+      setYamlValidation(data);
+    } catch (err: any) {
+      setYamlValidation({
+        valid: false,
+        errors: [err.message || 'Falha ao validar YAML com a IA.'],
+        warnings: [],
+        impacts: [],
+        propagations: [],
+        syncedNodeData: {}
+      });
+    } finally {
+      setIsValidatingYaml(false);
+    }
+  };
   const [newValue, setNewValue] = useState('');
   const [ruleSearch, setRuleSearch] = useState('');
   const [expandedGroups, setExpandedGroups] = useState<Record<string, boolean>>({});
@@ -377,112 +605,215 @@ export const InspectorModal: React.FC<InspectorModalProps> = ({
           <FileCode className="w-3 h-3" />
           <span>YAML</span>
         </button>
+        <button
+          onClick={() => setActiveTab('logs')}
+          className={`flex-1 py-1.5 text-[11px] font-semibold rounded-lg flex items-center justify-center gap-1 transition-all cursor-pointer ${
+            activeTab === 'logs'
+              ? 'bg-cyan-400 text-gray-950 font-bold'
+              : 'text-gray-400 hover:text-gray-200 hover:bg-[#14283b]'
+          }`}
+        >
+          <Terminal className="w-3 h-3" />
+          <span>Logs</span>
+        </button>
+        <button
+          onClick={() => setActiveTab('describe')}
+          className={`flex-1 py-1.5 text-[11px] font-semibold rounded-lg flex items-center justify-center gap-1 transition-all cursor-pointer ${
+            activeTab === 'describe'
+              ? 'bg-violet-400 text-gray-950 font-bold'
+              : 'text-gray-400 hover:text-gray-200 hover:bg-[#14283b]'
+          }`}
+        >
+          <Search className="w-3 h-3" />
+          <span>Describe</span>
+        </button>
       </div>
 
       <div className="flex-1 overflow-y-auto mt-3 pr-1 space-y-3.5 text-xs">
         {/* SUGGESTIONS & AI ADVISORIES TAB */}
         {activeTab === 'suggestions' ? (
-          <div className="space-y-3">
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-[11px] text-gray-400">Integrações, pendências e ajustes IA:</span>
-              {onRunAiAdvisor && (
-                <button
-                  onClick={() => onRunAiAdvisor(selectedNode.id)}
-                  disabled={isEvaluatingAi}
-                  className="flex items-center gap-1 px-2 py-1 bg-sky-500/20 hover:bg-sky-500/30 disabled:opacity-50 text-sky-300 border border-sky-500/40 rounded text-[10px] font-bold transition-all cursor-pointer"
-                >
-                  {isEvaluatingAi ? <Loader2 className="w-3 h-3 animate-spin" /> : <Bot className="w-3 h-3" />}
-                  <span>{isEvaluatingAi ? 'Analisando...' : 'Avaliar c/ IA'}</span>
-                </button>
-              )}
-            </div>
-
-            {suggestions.length > 0 && (
-              <div className="p-3 bg-amber-500/10 border border-amber-500/30 rounded-xl space-y-2">
-                <div className="flex items-center gap-1.5 text-xs font-bold text-amber-300">
-                  <Sparkles className="w-3.5 h-3.5 text-amber-400" />
-                  <span>Sugestões de Conexão ({suggestions.length})</span>
-                </div>
-                <div className="space-y-2">
-                  {suggestions.map((s, idx) => (
-                    <div key={idx} className="bg-[#122232] p-2.5 rounded-lg border border-[#1f3850] text-[11px] space-y-1.5">
-                      <p className="text-gray-300 leading-snug">{s.reason}</p>
-                      <button
-                        onClick={() => onApplySuggestion(s)}
-                        className="w-full flex items-center justify-center gap-1.5 py-1 px-2 bg-amber-500/20 hover:bg-amber-500/30 text-amber-300 border border-amber-500/40 rounded font-semibold text-[10px] transition-all cursor-pointer"
-                      >
-                        <Link2 className="w-3 h-3" />
-                        <span>Conectar a {s.targetName}</span>
-                      </button>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            )}
-
-            {advisories.length > 0 && (
-              <div className="space-y-2">
-                {advisories.map((adv, idx) => (
-                  <div
-                    key={idx}
-                    className={`p-3 rounded-xl border text-[11px] space-y-1.5 ${
-                      adv.severity === 'error'
-                        ? 'bg-rose-950/40 border-rose-500/40'
-                        : adv.kind === 'tech-debt' || adv.severity === 'warn'
-                        ? 'bg-amber-950/35 border-amber-500/35'
-                        : 'bg-sky-950/35 border-sky-500/30'
-                    }`}
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="font-bold text-gray-100 flex items-center gap-1.5">
-                        {adv.kind === 'tech-debt' ? (
-                          <Wrench className="w-3.5 h-3.5 text-amber-400 shrink-0" />
-                        ) : adv.severity === 'error' ? (
-                          <AlertTriangle className="w-3.5 h-3.5 text-rose-400 shrink-0" />
-                        ) : (
-                          <Sparkles className="w-3.5 h-3.5 text-sky-400 shrink-0" />
-                        )}
-                        <span>{adv.title}</span>
-                      </span>
-                      <span className={`text-[9px] font-mono uppercase px-1.5 py-0.5 rounded shrink-0 ${
-                        adv.source === 'ollama'
-                          ? 'bg-cyan-500/20 text-cyan-300 border border-cyan-500/30'
-                          : adv.kind === 'tech-debt'
-                          ? 'bg-amber-500/20 text-amber-300'
-                          : 'bg-sky-500/15 text-sky-300'
-                      }`}>
-                        {adv.source === 'ollama' ? 'Ollama IA' : adv.kind === 'tech-debt' ? 'Pendência' : 'Integração'}
-                      </span>
-                    </div>
-                    <p className="text-gray-300 leading-relaxed">{adv.detail}</p>
-                  </div>
-                ))}
-              </div>
-            )}
-
-            {suggestions.length === 0 && advisories.length === 0 && (
-              <div className="p-5 bg-[#0b1622] border border-[#193047] rounded-xl text-center space-y-2 text-gray-400">
-                <Sparkles className="w-6 h-6 text-emerald-400 mx-auto" />
-                <p className="text-xs font-semibold text-gray-200">Nenhuma pendência neste card</p>
-                <p className="text-[11px]">Clique em <b>Avaliar c/ IA</b> acima para uma revisão detalhada pelo Ollama.</p>
-              </div>
-            )}
-          </div>
+          <SuggestionsTab
+            nodeId={selectedNode.id}
+            suggestions={suggestions}
+            advisories={advisories}
+            isEvaluatingAi={isEvaluatingAi}
+            onRunAiAdvisor={onRunAiAdvisor}
+            onApplySuggestion={onApplySuggestion}
+            onApplyAdvisoryAction={onApplyAdvisoryAction}
+            onResolveAllCardAdvisories={onResolveAllCardAdvisories}
+          />
+        ) : activeTab === 'logs' ? (
+          <LogsTab
+            namespace={selectedNode.data?.namespace || 'default'}
+            name={selectedNode.data?.name || ''}
+            isLoadingLogs={isLoadingLogs}
+            logsState={logsState}
+            copiedLogs={copiedLogs}
+            isAnalyzingLogs={isAnalyzingLogs}
+            logAnalysis={logAnalysis}
+            onRefresh={fetchCardLogs}
+            onCopy={() => {
+              if (!logsState?.logs) return;
+              navigator.clipboard.writeText(logsState.logs);
+              setCopiedLogs(true);
+              setTimeout(() => setCopiedLogs(false), 1800);
+            }}
+            onAnalyzeWithAi={handleAnalyzeLogsWithAi}
+            onSwitchToDescribe={() => setActiveTab('describe')}
+          />
+        ) : activeTab === 'describe' ? (
+          <DescribeTab
+            namespace={selectedNode.data?.namespace || 'default'}
+            name={selectedNode.data?.name || ''}
+            isLoadingDescribe={isLoadingDescribe}
+            describeState={describeState}
+            copiedDescribe={copiedDescribe}
+            isAnalyzingDescribe={isAnalyzingDescribe}
+            describeAnalysis={describeAnalysis}
+            onRefresh={fetchCardDescribe}
+            onCopy={() => {
+              if (!describeState?.describe) return;
+              navigator.clipboard.writeText(describeState.describe);
+              setCopiedDescribe(true);
+              setTimeout(() => setCopiedDescribe(false), 1800);
+            }}
+            onAnalyzeWithAi={handleAnalyzeDescribeWithAi}
+          />
         ) : activeTab === 'yaml' ? (
           <div className="space-y-3">
-            <div className="flex justify-between items-center text-[11px] text-gray-400">
-              <span>Manifesto compilado:</span>
-              <button
-                onClick={handleCopyYaml}
-                className="flex items-center gap-1 px-2.5 py-1 bg-[#152a3d] hover:bg-[#1d3953] text-gray-200 border border-[#234563] rounded text-xs transition-colors"
-              >
-                {copied ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5 text-amber-400" />}
-                <span>{copied ? 'Copiado!' : 'Copiar YAML'}</span>
-              </button>
+            <div className="flex justify-between items-center gap-2 flex-wrap text-[11px] text-gray-400">
+              <div className="flex items-center gap-1.5">
+                <span>{selectedNode.data?.customYaml ? 'YAML Manual (Ativo):' : 'Manifesto compilado:'}</span>
+                {selectedNode.data?.customYaml && (
+                  <span className="px-1.5 py-0.5 bg-amber-500/20 text-amber-300 border border-amber-500/30 rounded text-[9px] font-bold">
+                    EDITADO
+                  </span>
+                )}
+              </div>
+              <div className="flex items-center gap-1.5">
+                {onSaveManualYaml && (
+                  <button
+                    onClick={() => {
+                      if (!isEditingYaml) {
+                        setYamlDraft(nodeYaml || '');
+                        setYamlValidation(null);
+                      }
+                      setIsEditingYaml(v => !v);
+                    }}
+                    className="flex items-center gap-1 px-2 py-1 bg-sky-500/20 hover:bg-sky-500/30 text-sky-300 border border-sky-500/40 rounded text-[11px] font-semibold transition-colors cursor-pointer"
+                  >
+                    <FileCode className="w-3 h-3" />
+                    <span>{isEditingYaml ? 'Cancelar Edição' : 'Editar YAML'}</span>
+                  </button>
+                )}
+                {selectedNode.data?.customYaml && onSaveManualYaml && (
+                  <button
+                    onClick={() => {
+                      onSaveManualYaml(selectedNode.id, undefined, {}, []);
+                      setIsEditingYaml(false);
+                      setYamlValidation(null);
+                    }}
+                    className="px-2 py-1 bg-gray-800 hover:bg-gray-700 text-gray-300 border border-gray-600 rounded text-[11px] transition-colors cursor-pointer"
+                    title="Voltar ao YAML compilado automaticamente"
+                  >
+                    Restaurar
+                  </button>
+                )}
+                <button
+                  onClick={handleCopyYaml}
+                  className="flex items-center gap-1 px-2 py-1 bg-[#152a3d] hover:bg-[#1d3953] text-gray-200 border border-[#234563] rounded text-[11px] transition-colors cursor-pointer"
+                >
+                  {copied ? <Check className="w-3 h-3 text-emerald-400" /> : <Copy className="w-3 h-3 text-amber-400" />}
+                  <span>{copied ? 'Copiado!' : 'Copiar'}</span>
+                </button>
+              </div>
             </div>
-            <pre className="p-3 bg-[#070e14] border border-[#172d3e] rounded-xl font-mono text-[11px] text-emerald-300 leading-relaxed overflow-x-auto select-text whitespace-pre-wrap">
-              {nodeYaml || '# Nenhum YAML gerado para este nó.'}
-            </pre>
+
+            {isEditingYaml ? (
+              <div className="space-y-2.5">
+                <textarea
+                  value={yamlDraft}
+                  onChange={e => {
+                    setYamlDraft(e.target.value);
+                    setYamlValidation(null);
+                  }}
+                  rows={15}
+                  spellCheck={false}
+                  className="w-full p-3 bg-[#060c12] border border-sky-500/50 rounded-xl font-mono text-[11px] text-emerald-300 leading-relaxed outline-none focus:border-sky-400 resize-y"
+                />
+
+                <button
+                  onClick={handleValidateEditedYaml}
+                  disabled={isValidatingYaml}
+                  className="w-full flex items-center justify-center gap-1.5 py-2 px-3 bg-sky-600/30 hover:bg-sky-600/40 disabled:opacity-50 text-sky-200 border border-sky-400/50 rounded-lg font-bold text-xs transition-all cursor-pointer"
+                >
+                  {isValidatingYaml ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Bot className="w-3.5 h-3.5" />}
+                  <span>{isValidatingYaml ? 'Validando YAML e impacto nos recursos...' : '🤖 Validar c/ IA & Analisar Impacto'}</span>
+                </button>
+
+                {yamlValidation && (
+                  <div
+                    className={`p-3 rounded-xl border text-[11px] space-y-2 ${
+                      !yamlValidation.valid
+                        ? 'bg-rose-950/40 border-rose-500/50 text-rose-200'
+                        : yamlValidation.propagations.length > 0 || yamlValidation.warnings.length > 0
+                        ? 'bg-amber-950/35 border-amber-500/50 text-amber-100'
+                        : 'bg-emerald-950/35 border-emerald-500/50 text-emerald-100'
+                    }`}
+                  >
+                    <p className="font-bold">{yamlValidation.summary}</p>
+
+                    {yamlValidation.errors.map((e, i) => (
+                      <p key={`err-${i}`} className="text-rose-300">✗ {e}</p>
+                    ))}
+                    {yamlValidation.warnings.map((w, i) => (
+                      <p key={`warn-${i}`} className="text-amber-300">⚠ {w}</p>
+                    ))}
+                    {yamlValidation.impacts.map((imp, i) => (
+                      <p key={`imp-${i}`} className="text-amber-200">
+                        ↳ <b>[{imp.targetName}]</b> {imp.message}
+                      </p>
+                    ))}
+
+                    {yamlValidation.valid && onSaveManualYaml && (
+                      <div className="pt-1.5 flex flex-col gap-1.5">
+                        {yamlValidation.propagations.length > 0 && (
+                          <button
+                            onClick={() => {
+                              onSaveManualYaml(
+                                selectedNode.id,
+                                yamlDraft,
+                                yamlValidation.syncedNodeData,
+                                yamlValidation.propagations.map(p => ({ nodeId: p.nodeId, patch: p.patch }))
+                              );
+                              setIsEditingYaml(false);
+                              setYamlValidation(null);
+                            }}
+                            className="w-full py-1.5 px-3 bg-emerald-500/25 hover:bg-emerald-500/35 text-emerald-200 border border-emerald-400/50 rounded-lg font-bold text-[11px] transition-all cursor-pointer"
+                          >
+                            ⚡ Salvar YAML + Corrigir {yamlValidation.propagations.length} Recurso(s) Impactado(s)
+                          </button>
+                        )}
+                        <button
+                          onClick={() => {
+                            onSaveManualYaml(selectedNode.id, yamlDraft, yamlValidation.syncedNodeData, []);
+                            setIsEditingYaml(false);
+                            setYamlValidation(null);
+                          }}
+                          className="w-full py-1.5 px-3 bg-sky-500/20 hover:bg-sky-500/30 text-sky-200 border border-sky-400/40 rounded-lg font-bold text-[11px] transition-all cursor-pointer"
+                        >
+                          💾 Salvar Apenas Este YAML
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+            ) : (
+              <pre className="p-3 bg-[#070e14] border border-[#172d3e] rounded-xl font-mono text-[11px] text-emerald-300 leading-relaxed overflow-x-auto select-text whitespace-pre-wrap">
+                {nodeYaml || '# Nenhum YAML gerado para este nó.'}
+              </pre>
+            )}
           </div>
         ) : (
           /* PROPS TAB */

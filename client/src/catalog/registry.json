@@ -1,0 +1,97 @@
+{
+  "categories": [
+    {
+      "id": "gitops",
+      "label": "🔀 GitOps"
+    }
+  ],
+  "components": [
+    {
+      "type": "deployment",
+      "label": "Gitea (Git Interno)",
+      "category": "gitops",
+      "description": "Servidor Git leve local (SQLite) para versionamento de manifestos GitOps do cluster",
+      "icon": "GitBranch",
+      "defaultData": {
+        "type": "deployment",
+        "name": "gitea",
+        "namespace": "gitops-system",
+        "category": "GITOPS",
+        "replicas": 1,
+        "image": "gitea/gitea:1.22-rootless",
+        "port": 3000
+      }
+    },
+    {
+      "type": "deployment",
+      "label": "ArgoCD (GitOps Controller)",
+      "category": "gitops",
+      "description": "Controlador GitOps declarativo que sincroniza manifestos do Gitea no cluster com Sync Waves e self-heal",
+      "icon": "RefreshCw",
+      "defaultData": {
+        "type": "deployment",
+        "name": "argocd-server",
+        "namespace": "argocd",
+        "category": "GITOPS",
+        "replicas": 1,
+        "image": "quay.io/argoproj/argocd:v2.12.6",
+        "port": 8080
+      }
+    }
+  ],
+  "stacks": [
+    {
+      "template": {
+        "id": "gitops-full",
+        "name": "GitOps Nativo (Gitea + ArgoCD)",
+        "subtitle": "Repositório Git Interno + ArgoCD Sync Waves & Rollback",
+        "category": "gitops",
+        "namespace": "gitops-system + argocd",
+        "badge": "GITOPS",
+        "accentColor": "emerald",
+        "description": "Provisiona Gitea interno (SQLite) integrado ao ArgoCD com sincronização automática da branch main e rollback seguro via git revert.",
+        "highlights": [
+          "Gitea :3000 (cluster-manifests)",
+          "ArgoCD UI :80",
+          "Sync Waves",
+          "Rollback via git revert"
+        ],
+        "ports": [
+          "3000",
+          "80"
+        ],
+        "resourceCount": 2
+      },
+      "nodes": [
+        {
+          "idSuffix": "gitea",
+          "x": 380,
+          "y": 140,
+          "data": {
+            "type": "deployment",
+            "name": "gitea",
+            "namespace": "gitops-system",
+            "category": "GITOPS",
+            "replicas": 1,
+            "image": "gitea/gitea:1.22-rootless",
+            "port": 3000
+          }
+        },
+        {
+          "idSuffix": "argocd",
+          "x": 720,
+          "y": 140,
+          "data": {
+            "type": "deployment",
+            "name": "argocd-server",
+            "namespace": "argocd",
+            "category": "GITOPS",
+            "replicas": 1,
+            "image": "quay.io/argoproj/argocd:v2.12.6",
+            "port": 8080
+          }
+        }
+      ]
+    }
+  ]
+}

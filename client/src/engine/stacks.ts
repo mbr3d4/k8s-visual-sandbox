@@ -1,8 +1,9 @@
 import { Node } from 'reactflow';
 import { StackTemplate } from '../types';
 import { TriggerType } from '../components/TriggerModal';
+import catalogRegistry from '../catalog/registry.json';
 
-export const AVAILABLE_STACKS: StackTemplate[] = [
+const BASE_STACKS: StackTemplate[] = [
   {
     id: 'observability-full',
     name: 'Observabilidade Completa',
@@ -59,6 +60,11 @@ export const AVAILABLE_STACKS: StackTemplate[] = [
     ports: ['9090', '9093', '3000'],
     resourceCount: 16
   }
+];
+
+export const AVAILABLE_STACKS: StackTemplate[] = [
+  ...BASE_STACKS,
+  ...((catalogRegistry.stacks || []).map(s => s.template) as StackTemplate[])
 ];
 
 interface BuildCallbacks {
@@ -622,7 +628,22 @@ export function buildStackNodes(
         ...buildObservabilityNodes(callbacks, offsetX, offsetY, `obs-${uniqueSuffix}`),
         ...buildRocketChatNodes(callbacks, offsetX + 980, offsetY, `rc-${uniqueSuffix}`)
       ];
-    default:
+    default: {
+      const dynamicStack = (catalogRegistry.stacks || []).find(s => s.template?.id === stackId);
+      if (dynamicStack && Array.isArray(dynamicStack.nodes)) {
+        const { onTrigger, onViewYaml } = callbacks;
+        return dynamicStack.nodes.map((n: any, idx: number) => ({
+          id: `${stackId}-${uniqueSuffix}-${n.idSuffix || idx}`,
+          type: 'custom',
+          position: { x: (n.x ?? 380 + idx * 320) + offsetX, y: (n.y ?? 140) + offsetY },
+          data: {
+            ...n.data,
+            onTrigger,
+            onViewYaml
+          }
+        }));
+      }
       return [];
+    }
   }
 }

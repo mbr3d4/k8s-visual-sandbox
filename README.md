@@ -1,211 +1,148 @@
-# ⚡ K8s Visual Sandbox (com Agente SRE IA embarcado)
+# ⚡ K8s Visual Sandbox — Plataforma Visual de Engenharia Kubernetes com GitOps & Agente SRE IA
 
-Plataforma visual interativa para projetar, validar, implantar, testar e auditar arquiteturas **Kubernetes** reais em clusters locais **Kind** — com **Agente SRE IA embarcado (LangChain + Ollama local)**, **Terraform-style Plan**, **Testes E2E automatizados**, **Auditoria gravada no cluster** e **Central de Acessos com credenciais e túneis `localhost`**.
+Plataforma local interativa para **projetar, validar, versionar em GitOps (Gitea + ArgoCD + Kustomize), implantar, interligar múltiplos clusters (`kgateway`), depurar e auditar** arquiteturas Kubernetes reais em clusters **Kind** — unindo **Guardrails Determinísticos (`0` tokens)**, **Agente SRE IA local (`LangChain + Ollama`)** e **Auditoria LLMOps** gravada no cluster.
 
-> 📖 **Quer um passo a passo prático e ilustrado de ponta a ponta (com 18 capturas de tela)?** Leia o [**Tutorial Completo (docs/TUTORIAL.md)**](./docs/TUTORIAL.md).
-
----
-
-## 📸 Tour Visual pela Plataforma
-
-### 1. Arquitetura Completa Multi-Stack no Canvas (Observabilidade + Rocket.Chat/MongoDB + RabbitMQ Agrupado)
-Combine stacks inteiras em 1 clique pelo catálogo lateral (**Stacks**): **Rocket.Chat + MongoDB ReplicaSet (`rs0`)** já online (`1/1 Ready`, URL clicável `172.18.0.2:31024` + `🔑 admin`), **Observabilidade** (`cluster-alert-rules` e `cluster-record-rules` multi-grupo, Alertmanager, Prometheus e Grafana) e **RabbitMQ** agrupado (`rabbitmq-vhosts`, `rabbitmq-users` [app/monitoring], `rabbitmq-exchanges`, `rabbitmq-queues` com bindings explícitos e `rabbitmq-policies`).
-
-![Arquitetura Completa Multi-Stack no Canvas](./docs/images/12-arquitetura-completa-multi-stack.png)
-
-### 2. Pipeline SRE IA `CONCLUÍDO (100% TESTES OK)` & Acessos Clicáveis nos Cards
-Todos os **6 jobs da pipeline** aprovados (`Inspeção` ➔ `Terraform Plan & IA` ➔ `Deploy em Ondas` ➔ `Rollout` ➔ `Testes E2E` ➔ `Parecer Final IA`). Assim que os testes passam, cada card implantado exibe seu status `1/1 Ready`, o link clicável direto (`↗ 172.18.0.2:31024`) com bolinha verde `ONLINE`, botão `🔑 admin` / `Acesso`, e o contador no botão **`Acessos`** do Header.
-
-![Pipeline SRE IA Concluída com Acessos nos Cards](./docs/images/11-pipeline-ia-concluida-acessos-cards.png)
-
-### 3. Central de Acessos, URLs, Credenciais (com Olhinho `👁`) & Túneis `localhost`
-Descubra em tempo real todos os serviços online do cluster (`Alertmanager`, `Grafana`, `Prometheus`, `RabbitMQ Management` com usuários `admin`, `app` e `monitoring`, `Rocket.Chat` + webhooks e `MongoDB`), com botão **`Abrir ↗`**, senhas protegidas por **olhinho (`👁`)**, atalhos rápidos (`/targets`, `/explore`), **`Copiar Resumo`** em Markdown e botão 1-clique **`Túnel localhost:<porta>`**.
-
-![Central de Acessos, URLs e Credenciais](./docs/images/18-central-acessos-urls-credenciais.png)
-
-### 4. Agente Especialista IA em Streaming ao Vivo & Detecção Cross-Stack (Canais Rocket.Chat + Métricas RabbitMQ)
-Acompanhe o **stream de tokens em tempo real** do modelo local Ollama (`qwen38-davidau-iq2m`), as 5 etapas da análise, a ordem topológica de instalação e as detecções cross-stack — como a coleta automática de métricas do `rabbitmq-broker` na porta `:15692` pelo Prometheus e a criação automática dos canais `#alertas-criticos` e `#alertas-warning` + Incoming Webhooks no Rocket.Chat.
-
-![Popup Avaliação IA com Stream ao Vivo de Tokens](./docs/images/06-popup-ia-streaming-tokens.png)
-
-![Popup Avaliação IA Cross-Stack - RabbitMQ e Canais Rocket.Chat](./docs/images/13-popup-ia-cross-stack-canais-rabbitmq.png)
-
-### 5. Auditoria Completa Gravada no Cluster (`namespace: sandbox-audit`)
-Toda execução é salva automaticamente em `ConfigMaps` no cluster (`sandbox-audit`) + espelho JSON local, com abas **Resumo & Decisão IA** (incluindo comando `kubectl get cm` copiável), **Antes vs Depois** (snapshot `0 ➔ 5 recursos` + saída real do `kubectl apply`), **Validações & Testes (`O quê / Como / Por quê`)**, **Logs & JSON** e exportação `.json` / `.txt`.
-
-![Auditoria no Cluster - Resumo e Decisão IA](./docs/images/14-auditoria-resumo-decisao-ia.png)
-
-![Auditoria no Cluster - Antes vs Depois](./docs/images/15-auditoria-antes-vs-depois.png)
-
-### 6. Terminal `kubectl` Embarcado no Rodapé
-Execute comandos `kubectl`, `kind` e `ollama` direto da interface com `Auto --context` travado no cluster ativo e atalhos rápidos (`get pods -A`, `get svc -A`, `get nodes`, `get ns`, `audits`, `events`, `ollama list`).
-
-![Terminal kubectl Embarcado no Rodapé](./docs/images/17-terminal-kubectl-embarcado.png)
+> 🗺️ **Acompanhe a evolução arquitetural e as próximas ondas:** [`roadmap/ROADMAP.md`](./roadmap/ROADMAP.md)  
+> 📖 **Guia ilustrado da v1 (passo a passo com 18 capturas):** [`docs/TUTORIAL.md`](./docs/TUTORIAL.md)  
+> 🕰️ **Versão anterior preservada:** branch [`v1-baseline`](../../tree/v1-baseline)
 
 ---
 
-## ✨ Principais Funcionalidades
+## 🔄 Evolução do Projeto: Antes (`v1-baseline`) vs Agora (`v2 — main`)
 
-### 1. Canvas Visual Drag & Drop + Catálogo de Stacks Prontas
-- **Editor visual em ReactFlow** com auto-conexão inteligente, visualização de YAML individual/completo e sincronização bidirecional com o cluster real (`Sincronizar`).
-- **Catálogo dedicado de Stacks (`Stacks`)** para subir ou combinar arquiteturas em 1 clique:
-  - **Observabilidade Completa**: Prometheus (`:9090`), Alertmanager (`:9093`), Grafana (`:3000`) com datasource provisionado e cards multi-grupo de `PrometheusRule` e `RecordingRule`.
-  - **ChatOps (Rocket.Chat + MongoDB)**: Rocket.Chat (`:3000`), MongoDB em modo **ReplicaSet (`rs0`)** com inicialização automática e Webhook de alertas.
-  - **RabbitMQ Mensageria Completa**: Broker Management (`:5672` AMQP / `:15672` UI / `:15692` Prometheus) com `definitions.json` compilado automaticamente e hash `SHA-256` nativo para usuários.
-  - **Combo Observabilidade + Rocket.Chat**: integração completa de alertas roteados por canal.
-
-### 2. Cards Únicos Multi-Grupo / Multi-Item (sem poluição no canvas)
-- **`cluster-alert-rules` (`PrometheusRule`)**: 1 único card com **múltiplos grupos (`+ Novo Grupo`)**, alertas ilimitados (`+ Regra`), busca/filtro e **decisão do canal Rocket.Chat por alerta** (ex.: `#alertas-criticos`, `#alertas-warning`).
-- **`cluster-record-rules` (`RecordingRule`)**: 1 único card com múltiplos grupos, `interval` por grupo e regras PromQL ilimitadas.
-- **RabbitMQ Agrupado (5 cards únicos)**:
-  - **`rabbitmq-vhosts`**: múltiplos Virtual Hosts (`quorum`/`classic`, tracing).
-  - **`rabbitmq-users`**: múltiplos usuários (`app`, `monitoring` read-only, `management`, `policymaker`, `administrator`), múltiplos VHosts por usuário e **ícone de olhinho (`👁`) para ocultar/exibir senhas**.
-  - **`rabbitmq-exchanges`**: múltiplas Exchanges (`topic`, `direct`, `fanout`, `headers`) com autocomplete de VHosts.
-  - **`rabbitmq-queues`**: múltiplas Filas com **vínculos explícitos (`Exchange ➔ Routing Key`)**, DLX e TTL.
-  - **`rabbitmq-policies`**: múltiplas Policies por VHost e regex com editor `definition`.
-
-### 3. Agente SRE IA Embarcado (LangChain + Ollama Local)
-- **Pipeline estilo Terraform (6 Jobs com streaming SSE em tempo real)**:
-  1. `cluster-discovery`: inspeciona o estado real do cluster (`Nodes`, `Deployments`, `Services`, `ConfigMaps`, `Secrets`).
-  2. `ai-plan`: gera diff `+ criar` / `~ atualizar` / `! bloqueio`, executa **8 validações auditáveis (`O quê / Como / Por quê / Evidências`)** — sintaxe YAML, duplicidades, namespaces, dependências, volumes/ConfigMaps, rede/Services, **ordem topológica em ondas** e **canais Rocket.Chat** — e solicita revisão arquitetural ao modelo local via LangChain.
-  3. `apply-manifests`: aplica os manifestos em **ondas por dependência** (Fundação ➔ Dados/Brokers ➔ Apps/Coletores ➔ Dashboards), aguarda base pronta (`MongoDB rs0 PRIMARY`), provisiona canais/webhooks faltantes e reconcilia **pendências técnicas** em recursos já instalados (incluindo `rollout restart` quando ConfigMaps `subPath` mudam).
-  4. `rollout-check`: valida `kubectl rollout status` de cada workload.
-  5. `integration-tests`: testes reais dentro do cluster com **retry/backoff progressivo** (MongoDB `rs0`, API Rocket.Chat, Alertmanager + conectividade HTTP ao Rocket.Chat, Prometheus targets/regras/séries `up`, Grafana datasource/proxy PromQL, filas/exchanges/usuários RabbitMQ e canais/webhooks no Rocket.Chat).
-  6. `ai-verdict`: parecer final da IA — **a pipeline só conclui como `PASSED` após 100% dos testes passarem**.
-- **Detecção Inteligente de Typos & Auto-Criação de Canais Rocket.Chat**:
-  - Consulta os canais reais no MongoDB do Rocket.Chat (`rocketchat_room`).
-  - Se um alerta apontar para `#alertas-criticos` mas `#alerta-criticos` já existir (distância Levenshtein ≤ 2 / similaridade ≥ 78%), a IA detecta o typo, remapeia os manifestos (`PrometheusRule` + `alertmanager.yml`) e atualiza os cards no canvas com 1 clique.
-  - Se o canal for genuinamente novo (ex.: `#alertas-warning`), a IA cria automaticamente o canal + Incoming Webhook no Rocket.Chat e configura a rota no Alertmanager.
-- **Avaliação Contínua por Card (`✨ N`) & Popup de Análise IA**: badges visíveis direto em cada card e janela flutuante com logs em tempo real e stream de tokens do Ollama.
-
-### 4. Central de Acessos (`🌐 Acessos`), Auditoria no Cluster & Terminal `kubectl`
-- **Central de Acessos, URLs & Credenciais**: descobre automaticamente URLs clicáveis diretas (`http://<kind-node-ip>:<nodePort>`) com status `ONLINE`, usuários/senhas (com olhinho `👁` e cópia em 1 clique), webhooks ativos do Rocket.Chat, atalhos rápidos (`/targets`, `/alerts`, `/explore`), **túneis `kubectl port-forward` gerenciados em 1 clique (`localhost:<porta>`)** e exportação em Markdown. Também aparece **dentro de cada card**, no **Inspector** e ao final da **Pipeline IA**.
-- **Auditoria Persistida no Cluster (`Auditoria`)**: cada execução (Plan, Deploy, Verify, Advise) grava o estado **antes/depois**, diff de mudanças, decisões da IA, resultados de testes e logs completos em `ConfigMaps` no namespace dedicado `sandbox-audit` (+ espelho JSON local), consultáveis via modal dedicado.
-- **Terminal `kubectl` Embarcado**: barra retrátil no rodapé com contexto travado no cluster ativo (`--context kind-<cluster>`) e atalhos rápidos (`get pods -A`, `get svc -A`, `get nodes`, `events`, `ollama list`).
+| Dimensão | Antes (`v1-baseline`) | Agora (`v2 — main`) |
+| :--- | :--- | :--- |
+| **Estratégia de Deploy** | `kubectl apply` imperativo direto no cluster | **GitOps Nativo por Cluster (`Gitea + ArgoCD + Kustomize`)** ao nascer, com estrutura semântica (`manifests/{platform,networking,observability,messaging,chatops,apps}`), **Pre-Commit Kustomize Gate**, Sync Waves e **Rollback seguro (`git revert`)** via Safety Gate |
+| **Rede & Multi-Cluster** | Cluster único local com NodePort | **Kubernetes Gateway API (`kgateway`)** nativo + `HTTPRoute`s automáticas para Gitea/ArgoCD + **Multi-Cluster Flow N×N** (`Backend` cross-cluster, auto-provisionamento `echo-api`, **Anel Multi-Cluster RabbitMQ de 3 clusters** validado E2E) |
+| **Motor de IA & Decisão** | Monólito `aiPipeline.js` (`4.597 LOC`) com motor decidindo recomendações antes da IA | **Arquitetura Modular (`server/src/ai/` — 10 módulos + Facade de `50 LOC`)** com **Core Determinístico (Sensores & Guardrails)** alimentando o **Agente IA Decisor** (recomendações + **`recommendedEdges`** automáticas no canvas + fallback seguro offline) |
+| **Interação & Diagnóstico** | Apenas Popup de Avaliação + Pipeline Drawer | **Chat Co-Pilot IA embarcado** (hierarquia estrita de intenção), **Inspector 5 abas** (`Propriedades`, `IA`, `YAML` com blast-radius, **`Logs`** e **`Describe`** com análise IA on-demand) |
+| **Auditoria & LLMOps** | Logs básicos de deploy em `sandbox-audit` | **Auditoria LLMOps completa** (`invoked`, `responded`, `validJson`, `timedOut`, `fallbackTriggered + motivo`, `origem das sugestões IA vs Determinístico`, metadados **GitOps/Commit SHA**, e visualizador expansível de **Prompt + Stream Bruto `<think>`** do modelo) |
+| **Catálogo & UX do Canvas** | Componentes/Stacks hardcoded em `Sidebar.tsx` + layout manual | **Catálogo orientado a dados** (`client/src/catalog/registry.json` + CLI **`scripts/catalog-tool.mjs`**), botão **`Auto-Organizar`** (layout baricêntrico por faixas de stack sem colisões) e **Central de Acessos** com credenciais `admin` + `sandbox` do ArgoCD |
+| **Qualidade & Testes** | Sem suíte automatizada | **`16/16` testes automatizados** (`node:test` no backend + `Vitest` no frontend) + **Pre-Delivery Gate** (`tsc --noEmit`, `vite build`, `node --check`) |
 
 ---
 
-## 🏗️ Arquitetura do Projeto
+## ✨ Principais Capacidades Atuais (`v2`)
+
+### 1. Canvas Visual Inteligente + Auto-Organização & Catálogo Extensível
+- **Editor ReactFlow** com **`Auto-Conectar`** (incluindo descoberta semântica via `env`/`command`, `Prometheus ➔ RabbitMQ :15692 / ArgoCD / Gitea` e `HTTPRoute ➔ Deployment`) + **`Auto-Organizar`** (faixas por stack com ordenação baricêntrica para minimizar cruzamentos de linhas e enquadramento automático).
+- **Catálogo de Stacks 1-Clique (`Stacks`):** Observabilidade Completa, Rocket.Chat + MongoDB (`rs0`), RabbitMQ Mensageria Completa (cards multi-item agrupados), Combo Observabilidade + Rocket.Chat e **GitOps Nativo (`Gitea + ArgoCD`)**.
+- **CLI de Catálogo (`scripts/catalog-tool.mjs`):** registre novas categorias, componentes isolados e stacks completas via JSON sem editar código-fonte manualmente.
+
+### 2. GitOps Nativo por Cluster (`Gitea + ArgoCD + Kustomize`)
+- Ao criar um cluster Kind (`+ Novo`), o sandbox provisiona automaticamente:
+  - **Kubernetes Gateway API + `kgateway`** (`sandbox-gateway`);
+  - **Gitea interno leve (SQLite)** com repositório `cluster-manifests` pré-estruturado em pastas semânticas Kustomize (`platform/`, `networking/`, `observability/`, `messaging/`, `chatops/`, `apps/`, `overlays/`);
+  - **ArgoCD (`Application/sandbox-root`)** sincronizando via **Kustomize nativo** + `HTTPRoute`s nativas (`gitea-http-route`, `argocd-server-route`) + usuários **`admin`** e **`sandbox`** (`role:admin`) via `scripts/bootstrap-argocd-users.mjs`;
+  - **Pre-Commit Kustomize Gate** (`kubectl kustomize` antes do `git push`) + **Safety Rollback Gate** (`git revert <sha>` com confirmação 1-clique por padrão ou toggle `Auto-Rollback`).
+
+### 3. Multi-Cluster Flow (`kgateway` Cross-Cluster L7)
+- Descoberta automática de múltiplos clusters Kind em layout circular N×N (`Multi-Cluster`), conexão/desconexão 1-clique via `Backend` (`gateway.kgateway.dev/v1alpha1`) + `HTTPRoute` cross-cluster, teste E2E ao vivo e **Anel Multi-Cluster RabbitMQ (3 clusters)** com `Producer`/`Consumer`.
+
+### 4. Agente SRE IA Local (`LangChain + Ollama`) + Auditoria LLMOps
+- **Core Determinístico vs Agente IA Decisor:** o motor coleta fatos objetivos, guardrails rígidos (*Protocol Gate*, *Dependency Guard*, distinção `Server` vs `Worker`) e sinais candidatos; o modelo local (`Ollama`) decide recomendações, pendências e conexões (`recommendedEdges`), com fallback determinístico automático se offline.
+- **Pipeline SRE em 6 Jobs SSE (`Plan + Implantar + Testar`):** `cluster-discovery` ➔ `ai-plan` (diff + 7 validações + revisão Ollama) ➔ `apply-manifests` (GitOps Gitea + Kustomize + ArgoCD Sync) ➔ `rollout-check` ➔ `integration-tests` (testes reais HTTP/AMQP/MongoDB/PromQL/kgateway) ➔ `ai-verdict`.
+- **Auditoria Completa no Cluster (`namespace: sandbox-audit` + JSON local):** filtros inteligentes (`Todos`, `Full`, `Plan`, `Verify`, `Advise`, `Deploy`), card **GitOps (SHA + ArgoCD)** e painel **Auditoria LLMOps** (invocação, resposta, JSON válido, timeout, motivo de fallback, origem das sugestões e **Prompt + Stream Bruto expansível**).
+
+### 5. Central de Acessos, Inspector 5 Abas, Chat Co-Pilot & Terminal `kubectl`
+- **Central de Acessos (`Acessos`):** URLs diretas NodePort (`ONLINE`), senhas reais mascaradas (`👁`) para Grafana, RabbitMQ, Rocket.Chat, Gitea e ArgoCD (`admin` + `sandbox`), webhooks e túneis `kubectl port-forward` em 1 clique.
+- **Inspector 5 Abas:** `Propriedades`, `IA`, `YAML` (edição manual com blast-radius), `Logs` e `Describe` (com diagnóstico IA sob demanda).
+- **Chat Co-Pilot IA** + **Terminal `kubectl` embarcado** no rodapé.
+
+---
+
+## 📸 Galeria de Capturas
+
+### 🆕 Capturas da v2 (`./imagens/` — 22 Telas HD)
+
+![K8s Visual Sandbox v2 — Visão Geral](./imagens/v2-01.png)
+
+![K8s Visual Sandbox v2 — Fluxo GitOps, IA & Auditoria LLMOps](./imagens/v2-10.png)
+
+<details>
+<summary><strong>📷 Ver todas as 22 capturas HD da v2 (GitOps Gitea + ArgoCD + Kustomize, Multi-Cluster, Auto-Organizar, Chat Co-Pilot, Inspector 5 Abas e Auditoria LLMOps)</strong></summary>
+
+| # | Captura | # | Captura |
+| :-: | :--- | :-: | :--- |
+| **01** | ![v2-01](./imagens/v2-01.png) | **02** | ![v2-02](./imagens/v2-02.png) |
+| **03** | ![v2-03](./imagens/v2-03.png) | **04** | ![v2-04](./imagens/v2-04.png) |
+| **05** | ![v2-05](./imagens/v2-05.png) | **06** | ![v2-06](./imagens/v2-06.png) |
+| **07** | ![v2-07](./imagens/v2-07.png) | **08** | ![v2-08](./imagens/v2-08.png) |
+| **09** | ![v2-09](./imagens/v2-09.png) | **10** | ![v2-10](./imagens/v2-10.png) |
+| **11** | ![v2-11](./imagens/v2-11.png) | **12** | ![v2-12](./imagens/v2-12.png) |
+| **13** | ![v2-13](./imagens/v2-13.png) | **14** | ![v2-14](./imagens/v2-14.png) |
+| **15** | ![v2-15](./imagens/v2-15.png) | **16** | ![v2-16](./imagens/v2-16.png) |
+| **17** | ![v2-17](./imagens/v2-17.png) | **18** | ![v2-18](./imagens/v2-18.png) |
+| **19** | ![v2-19](./imagens/v2-19.png) | **20** | ![v2-20](./imagens/v2-20.png) |
+| **21** | ![v2-21](./imagens/v2-21.png) | **22** | ![v2-22](./imagens/v2-22.png) |
+
+</details>
+
+### 🖼️ Tour Base da Plataforma (`./docs/images/`)
+- [Arquitetura Multi-Stack no Canvas](./docs/images/12-arquitetura-completa-multi-stack.png)
+- [Pipeline SRE IA Concluída & Cards Online](./docs/images/11-pipeline-ia-concluida-acessos-cards.png)
+- [Central de Acessos, URLs, Credenciais & Túneis](./docs/images/18-central-acessos-urls-credenciais.png)
+- [Auditoria no Cluster (Resumo & Antes vs Depois)](./docs/images/14-auditoria-resumo-decisao-ia.png)
+- [Terminal `kubectl` Embarcado](./docs/images/17-terminal-kubectl-embarcado.png)
+
+---
+
+## 🏗️ Arquitetura Modular Atual
 
 ```mermaid
 flowchart LR
-    UI["Frontend React + Vite + ReactFlow\n(localhost:3000)"]
-    API["Backend Node.js Express ESM\n(localhost:4000)"]
-    OLLAMA["Ollama Local (LangChain)\nqwen38-davidau-iq2m (11434)"]
-    KIND["Cluster Kind Local\n(monitoring / chatops / messaging / sandbox-audit)"]
+    UI["Frontend React + Vite + ReactFlow\n(localhost:3000)\nautoConnector • autoLayout • compiler • catalog"]
+    API["Backend Express ESM\n(localhost:4000)\nclusterService • gitopsService • multiClusterService • auditService"]
+    AI["Motor Modular IA (server/src/ai/)\nllmClient • planAnalyzer • advisors • validators\nchatAgent • logAnalyzer • e2eProbes • pipelineRunner"]
+    OLLAMA["Ollama Local (LangChain)\n11434"]
+    KIND["Clusters Kind Locais\nkgateway • Gitea • ArgoCD (Kustomize)\nmonitoring • messaging • chatops • sandbox-audit"]
 
     UI <-->|"REST + SSE Streaming"| API
-    API <-->|"LangChain ChatOllama"| OLLAMA
-    API <-->|"kubectl / kind / port-forward"| KIND
-    UI -.->|"URLs diretas NodePort / localhost"| KIND
-```
-
-### Estrutura de Pastas
-
-```text
-k8s-visual-sandbox/
-├── client/                         # Frontend React + TypeScript + Vite + Tailwind + ReactFlow
-│   └── src/
-│       ├── components/
-│       │   ├── AccessPortalModal.tsx      # Central de Acessos, URLs, Credenciais & Port-Forward
-│       │   ├── AiAdvisorModal.tsx         # Popup de Avaliação de Arquitetura & Logs IA (SSE)
-│       │   ├── AiPipelineDrawer.tsx       # Tela flutuante da Pipeline SRE IA (Plan/Apply/Test)
-│       │   ├── AuditModal.tsx             # Histórico de Auditoria gravado no cluster
-│       │   ├── Header.tsx                 # Seletor de cluster + Stacks, IA, Acessos, Auditoria
-│       │   ├── InspectorModal.tsx         # Editor lateral de propriedades, YAML e alertas multi-grupo
-│       │   ├── KubectlTerminal.tsx        # Terminal kubectl embarcado no rodapé
-│       │   ├── RabbitMQInspectorEditor.tsx# Editores multi-item RabbitMQ + olhinho de senha
-│       │   ├── Sidebar.tsx                # Paleta de componentes + atalhos de Stacks
-│       │   └── StacksModal.tsx            # Catálogo visual de Stacks completas
-│       ├── engine/
-│       │   ├── compiler.ts                # Compilador visual ➔ Manifestos K8s + definitions.json
-│       │   ├── autoConnector.ts           # Auto-conexão e sugestões de integração entre cards
-│       │   └── stacks.ts                  # Templates das stacks prontas
-│       └── nodes/CustomNode.tsx           # Card visual com badges IA e acessos clicáveis
-├── server/                         # Backend Node.js ESM + Express + LangChain
-│   ├── .env.example                       # Modelo de configuração do Ollama / LangChain
-│   └── src/
-│       ├── index.js                       # Rotas REST + SSE (/api/clusters, /api/ai/*, /api/audit)
-│       ├── clusterService.js              # Kind, kubectl, descoberta de URLs/credenciais e port-forward
-│       ├── aiPipeline.js                  # Motor SRE IA, Terraform Plan, Typos, Ondas e Testes E2E
-│       └── auditService.js                # Gravação e consulta de auditoria (sandbox-audit + JSON)
-├── docs/
-│   ├── TUTORIAL.md                        # Guia passo a passo completo (ilustrado com 18 capturas)
-│   └── images/                            # Capturas de tela HD da plataforma
-├── observability-stack/                   # Manifestos YAML de referência da stack base
-├── start.sh                               # Script de inicialização automática (install + dev)
-├── Dockerfile & docker-compose.yml        # Suporte opcional para containerização
+    API <--> AI
+    AI <-->|"ChatOllama"| OLLAMA
+    API <-->|"kubectl / kind / helm / git"| KIND
 ```
 
 ---
 
-## ⚙️ Pré-requisitos
+## 🚀 Como Executar Localmente
 
-- **Node.js** `v18+` (recomendado `v20+`) e **npm**
-- **Docker** rodando localmente
-- **Kind** (`kind`) e **kubectl** instalados no `PATH`
-- **Ollama** rodando localmente (opcional — caso offline, o motor determinístico continua operando como fallback)
+### Pré-requisitos
+- **Docker**, **Kind**, **kubectl**, **Helm**, **Git** e **Node.js 20+**
+- **Ollama** rodando localmente (`http://127.0.0.1:11434`) com modelo configurado em `server/.env` (use `server/.env.example` como base)
 
----
-
-## 🚀 Início Rápido
-
-### 1. Clonar o repositório
+### Subir a Plataforma
 ```bash
-git clone git@github.com:mbr3d4-devops/K8S-VISUAL-SANDBOX.git
-cd K8S-VISUAL-SANDBOX
-```
-
-### 2. Configurar variáveis de ambiente da IA (`server/.env`)
-```bash
+git clone <url-do-repositorio>
+cd k8s-visual-sandbox
 cp server/.env.example server/.env
-```
-
-Conteúdo padrão de `server/.env`:
-```env
-AI_ENABLED=true
-OLLAMA_BASE_URL=http://127.0.0.1:11434
-OLLAMA_MODEL=qwen38-davidau-iq2m
-OLLAMA_TEMPERATURE=0.1
-OLLAMA_TIMEOUT_MS=240000
-```
-
-> Certifique-se de ter o modelo disponível no Ollama (`ollama list` ou `ollama pull <modelo>`). Você pode trocar `OLLAMA_MODEL` por qualquer modelo local instalado.
-
-### 3. Iniciar Frontend + Backend com 1 comando
-```bash
 ./start.sh
 ```
+- **Interface Web:** `http://localhost:3000`
+- **API Backend:** `http://localhost:4000`
 
-O `start.sh` instala dependências ausentes automaticamente e sobe:
-- **Frontend (Vite HMR)**: `http://localhost:3000`
-- **Backend (Node Watch)**: `http://localhost:4000`
-
----
-
-## 🔌 Principais Endpoints da API (`server`)
-
-| Método | Rota | Descrição |
-| :--- | :--- | :--- |
-| `GET` | `/api/clusters` | Lista clusters Kind locais e seus nós |
-| `POST` | `/api/clusters` | Cria um novo cluster Kind (`name`, `workers`, `configYaml`) |
-| `GET` | `/api/clusters/:name/resources` | Sincroniza recursos reais de todos os namespaces de usuário |
-| `GET` | `/api/clusters/:name/endpoints` | Descobre URLs clicáveis, status `ONLINE`, credenciais e webhooks |
-| `POST` / `DELETE` | `/api/clusters/:name/port-forward` | Inicia ou encerra túneis `kubectl port-forward` para `localhost` |
-| `GET` | `/api/ai/status` | Verifica saúde do Ollama e disponibilidade do modelo configurado |
-| `POST` | `/api/ai/advise/stream` | Avaliação de integrações/typos/pendências por card via SSE |
-| `POST` | `/api/ai/pipeline` | Executa a pipeline SRE IA (`mode`: `plan`, `full` ou `verify`) via SSE |
-| `GET` | `/api/audit/:cluster` | Lista e inspeciona registros de auditoria salvos em `sandbox-audit` |
-| `POST` | `/api/terminal/exec` | Executa comandos `kubectl` / `kind` / `ollama` no terminal embarcado |
+### Rodar Testes & Validações (Pre-Delivery Gate)
+```bash
+npm --prefix server test
+cd client && npx tsc --noEmit && npm test && npm run build
+node scripts/catalog-tool.mjs validate
+```
 
 ---
 
-## 📚 Documentação Adicional
+## 🗺️ O Que Vamos Melhorar (Próximas Ondas do Roadmap)
 
-- [**docs/TUTORIAL.md**](./docs/TUTORIAL.md) — Tutorial passo a passo completo: criando clusters, subindo Observabilidade + Rocket.Chat + RabbitMQ, usando cards multi-grupo, testando detecção de typos de canais pela IA, acessando URLs/credenciais e auditando mudanças.
+Veja o plano completo em [**`roadmap/ROADMAP.md`**](./roadmap/ROADMAP.md):
+
+| Onda | Prioridade | Próximas Entregas |
+| :--- | :---: | :--- |
+| **Onda 1 (Restante)** | `P0` | Extrair hooks de `client/src/App.tsx` (`useClusterSync`, `useAiAdvisor`, `useSandboxDeploy`) e concluir quebra das abas restantes do `InspectorModal.tsx`. |
+| **Onda 2 — Architecture Context Engine** | `P1` | Inventário inteligente de CRDs/operadores, grafo real de dependências (`Endpoints`/`EndpointSlice` + `envFrom`) e **Cross-System Consistency Engine** (comparando Canvas ↔ Gitea ↔ ArgoCD ↔ Kubernetes API ↔ Auditoria). |
+| **Onda 3 — Governança & Execução Controlada** | `P1` | **Tool Registry estruturado** no Chat Co-Pilot substituindo `if/regex` + **Safety Gate** (`Read-only` vs `Write` vs `Destructive` com confirmação na UI). |
+| **Onda 4 — Operação Contínua SRE** | `P1/P2` | **Live Auto-Sync** (polling leve 5–10s com toggle ON/OFF), **Preview Diff / Dry-Run (`kubectl diff`)**, **Self-Healing multi-falha** (`CrashLoopBackOff`, `OOMKilled`, `0 Endpoints`) e **Chaos Lab** (injeção controlada de falhas). |
+| **Onda 5 — Multi-Cluster Avançado & Inferência LLM** | `P2` | **LLM Inference Optimization Lab** (`E0 Baseline` ➔ `E1 GPU Runtime: FLASH_ATTENTION=1 + KV_CACHE=q8_0 + KEEP_ALIVE=30m + numCtx=4096` + métricas reais `eval_count`/`tok/s` do Ollama), links `nip.io` + header `X-Source-Cluster`, Canary Multi-Cluster, Memória Curta no Chat e RBAC (`kubectl auth can-i`). |
 
 ---
 
 ## 📄 Licença
-
-Distribuído sob a licença **MIT**. Consulte o arquivo [LICENSE](./LICENSE) para mais detalhes.
+MIT — veja [`LICENSE`](./LICENSE).

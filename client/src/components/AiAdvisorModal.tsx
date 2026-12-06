@@ -18,7 +18,7 @@ import {
   Check
 } from 'lucide-react';
 import { Node } from 'reactflow';
-import { CardAdvisory } from '../types';
+import { CardAdvisory, CardAdvisoryAction } from '../types';
 
 export interface AiAdvisorReport {
   summary: string;
@@ -60,6 +60,8 @@ interface AiAdvisorModalProps {
   nodes: Node[];
   onReEvaluate: () => void;
   onSelectCard: (nodeId: string) => void;
+  onApplyAdvisoryAction?: (nodeId: string, action: CardAdvisoryAction) => void;
+  onResolveAllAdvisories?: () => void;
   onOpenPlanPipeline: () => void;
 }
 
@@ -76,6 +78,8 @@ export const AiAdvisorModal: React.FC<AiAdvisorModalProps> = ({
   nodes,
   onReEvaluate,
   onSelectCard,
+  onApplyAdvisoryAction,
+  onResolveAllAdvisories,
   onOpenPlanPipeline
 }) => {
   const [copiedLogs, setCopiedLogs] = useState(false);
@@ -388,6 +392,16 @@ export const AiAdvisorModal: React.FC<AiAdvisorModalProps> = ({
                               </span>
                             </div>
                             <p className="text-[11px] text-gray-300 leading-relaxed">{adv.detail}</p>
+                            {adv.action && onApplyAdvisoryAction && (
+                              <div className="pt-1">
+                                <button
+                                  onClick={() => onApplyAdvisoryAction(nodeId, adv.action!)}
+                                  className="inline-flex items-center gap-1.5 px-2.5 py-1 bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-300 border border-emerald-500/40 rounded-md text-[10px] font-bold transition-all cursor-pointer"
+                                >
+                                  <span>{adv.action.label}</span>
+                                </button>
+                              </div>
+                            )}
                           </div>
                         ))}
                       </div>
@@ -449,17 +463,35 @@ export const AiAdvisorModal: React.FC<AiAdvisorModalProps> = ({
         </div>
 
         {/* Footer */}
-        <div className="px-6 py-3 bg-[#0d1a27] border-t border-[#1b3247] flex items-center justify-between">
-          <button
-            onClick={() => {
-              onClose();
-              onOpenPlanPipeline();
-            }}
-            className="flex items-center gap-1.5 px-3.5 py-1.5 bg-amber-500/20 hover:bg-amber-500/30 text-amber-300 border border-amber-500/40 rounded-lg text-xs font-bold transition-all cursor-pointer"
-          >
-            <Bot className="w-3.5 h-3.5" />
-            <span>Abrir Plan & Pipeline IA</span>
-          </button>
+        <div className="px-6 py-3 bg-[#0d1a27] border-t border-[#1b3247] flex items-center justify-between gap-2 flex-wrap">
+          <div className="flex items-center gap-2 flex-wrap">
+            {(() => {
+              const actionableCount = Object.values(advisoriesByNode).reduce(
+                (acc, list) => acc + (list || []).filter(a => Boolean(a.action)).length,
+                0
+              );
+              if (actionableCount === 0 || !onResolveAllAdvisories) return null;
+              return (
+                <button
+                  onClick={onResolveAllAdvisories}
+                  className="flex items-center gap-1.5 px-3.5 py-1.5 bg-emerald-500/25 hover:bg-emerald-500/35 text-emerald-200 border border-emerald-400/50 rounded-lg text-xs font-bold transition-all cursor-pointer shadow-lg shadow-emerald-950/40"
+                >
+                  <Sparkles className="w-3.5 h-3.5 text-emerald-300" />
+                  <span>⚡ Resolver Todas as Pendências ({actionableCount})</span>
+                </button>
+              );
+            })()}
+            <button
+              onClick={() => {
+                onClose();
+                onOpenPlanPipeline();
+              }}
+              className="flex items-center gap-1.5 px-3.5 py-1.5 bg-amber-500/20 hover:bg-amber-500/30 text-amber-300 border border-amber-500/40 rounded-lg text-xs font-bold transition-all cursor-pointer"
+            >
+              <Bot className="w-3.5 h-3.5" />
+              <span>Abrir Plan & Pipeline IA</span>
+            </button>
+          </div>
 
           <button
             onClick={onClose}

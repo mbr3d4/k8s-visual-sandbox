@@ -5,7 +5,9 @@ export type ComponentCategory =
   | 'cluster'
   | 'observability'
   | 'chatops'
-  | 'messaging';
+  | 'messaging'
+  | 'testing'
+  | 'gitops';
 
 export interface ComponentDefinition {
   type: string;
@@ -20,7 +22,7 @@ export interface StackTemplate {
   id: string;
   name: string;
   subtitle: string;
-  category: 'observability' | 'chatops' | 'messaging' | 'combo';
+  category: 'observability' | 'chatops' | 'messaging' | 'combo' | 'gitops';
   namespace: string;
   badge: string;
   accentColor: 'amber' | 'emerald' | 'orange' | 'sky' | 'rose';
@@ -40,6 +42,8 @@ export interface ClusterInfo {
     roles: string[];
     kubeletVersion?: string;
   }[];
+  kgatewayInstalled?: boolean;
+  gitopsInstalled?: boolean;
   isActive: boolean;
 }
 
@@ -52,12 +56,29 @@ export interface NodePort {
   isTarget?: boolean;
 }
 
+export interface CardAdvisoryAction {
+  id: string;
+  label: string;
+  type:
+    | 'create-httproute'
+    | 'connect-gateway'
+    | 'connect-service'
+    | 'create-service'
+    | 'add-stack'
+    | 'add-test-pod'
+    | 'ensure-service-config'
+    | 'auto-connect-all'
+    | 'repair-cluster-resource';
+  payload: Record<string, any>;
+}
+
 export interface CardAdvisory {
   kind: 'integration' | 'tech-debt' | 'recommendation';
   severity: 'info' | 'warn' | 'error';
   title: string;
   detail: string;
   source?: 'motor' | 'ollama';
+  action?: CardAdvisoryAction;
 }
 
 export interface AlertRuleItem {

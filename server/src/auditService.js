@@ -104,6 +104,41 @@ const buildHumanSummary = record => {
     ...(record.aiDecisions?.finalVerdict
       ? [`Parecer Final: ${record.aiDecisions.finalVerdict}`]
       : []),
+    ...(record.gitops
+      ? [
+          '',
+          '--- GITOPS (GITEA + ARGOCD + KUSTOMIZE) ---',
+          `Commit SHA:  ${record.gitops.commitSha || '-'}`,
+          `ArgoCD Sync: ${record.gitops.syncStatus || '-'} / ${record.gitops.healthStatus || '-'}`,
+          `Arquivos:    ${(record.gitops.files || []).join(', ') || '-'}`,
+          ...(record.rollback ? [`Rollback:    revert ${record.rollback.revertCommitSha}`] : [])
+        ]
+      : []),
+    '',
+    '--- TELEMETRIA & AUDITORIA LLMOPS ---',
+    ...(record.llmTelemetry
+      ? [
+          `Modelo:            ${record.llmTelemetry.model || '-'} (${record.llmTelemetry.baseUrl || '-'})`,
+          `Invocado:          ${record.llmTelemetry.invoked ? 'SIM' : 'NÃO'}`,
+          `Respondeu:         ${record.llmTelemetry.responded ? 'SIM' : 'NÃO'}`,
+          `JSON Válido:       ${record.llmTelemetry.validJson ? 'SIM' : 'NÃO'}`,
+          `Timeout:           ${record.llmTelemetry.timedOut ? 'SIM' : 'NÃO'}`,
+          `Fallback Acionado: ${record.llmTelemetry.fallbackTriggered ? `SIM (${record.llmTelemetry.fallbackReason || 'motivo não informado'})` : 'NÃO'}`,
+          `Latência Total:    ${record.llmTelemetry.totalLatencyMs ?? 0} ms`,
+          `Tokens Estimados:  ~${record.llmTelemetry.totalEstimatedInputTokens ?? 0} in / ~${record.llmTelemetry.totalEstimatedOutputTokens ?? 0} out`,
+          ...(record.llmTelemetry.suggestionOrigin
+            ? [
+                `Origem Sugestões:  IA=${record.llmTelemetry.suggestionOrigin.ollama ?? 0} | Determinístico=${record.llmTelemetry.suggestionOrigin.deterministic ?? 0} | Guardrails=${record.llmTelemetry.suggestionOrigin.hardGuardrails ?? 0} | Conexões IA=${record.llmTelemetry.suggestionOrigin.recommendedEdgesByAi ?? 0}`
+              ]
+            : []),
+          ...(record.llmTelemetry.interactions || []).flatMap((ix, idx) => [
+            `  [${idx + 1}] stage=${ix.stage} | invoked=${ix.invoked} | responded=${ix.responded} | validJson=${ix.validJson} | timedOut=${ix.timedOut} | fallback=${ix.fallbackTriggered} | latency=${ix.latencyMs}ms | estTokens=~${ix.estimatedInputTokens}in/${ix.estimatedOutputTokens}out${ix.fallbackReason ? ` | reason=${ix.fallbackReason}` : ''}`,
+            ...(ix.rawStreamOutput
+              ? [`      --- STREAM BRUTO (${ix.rawStreamOutput.length} chars) ---`, ix.rawStreamOutput.slice(0, 4000)]
+              : [])
+          ])
+        ]
+      : ['(Sem telemetria LLMOps registrada neste evento)']),
     '',
     '--- TESTES DE INTEGRAÇÃO ---',
     ...(record.tests || []).map(
@@ -166,6 +201,9 @@ export class AuditService {
       rollouts: payload.rollouts || [],
       advisoriesByNode: payload.advisoriesByNode || null,
       aiDecisions: payload.aiDecisions || {},
+      gitops: payload.gitops || null,
+      rollback: payload.rollback || null,
+      llmTelemetry: payload.llmTelemetry || null,
       logs: payload.logs || [],
       storage: {
         inCluster: false,

@@ -24,16 +24,19 @@ import { ClusterModal } from './components/ClusterModal';
 import { DeployResultModal } from './components/DeployResultModal';
 import { TriggerModal, TriggerType } from './components/TriggerModal';
 import { StacksModal } from './components/StacksModal';
+import { MultiClusterModal } from './components/MultiClusterModal';
 import { AiPipelineDrawer, ChannelTypoFix } from './components/AiPipelineDrawer';
 import { AiAdvisorModal, AiAdvisorReport, AdvisorStep, AdvisorLog, LiveAiStream } from './components/AiAdvisorModal';
 import { AuditModal } from './components/AuditModal';
 import { AccessPortalModal } from './components/AccessPortalModal';
 import { KubectlTerminal } from './components/KubectlTerminal';
+import { AiChatDrawer } from './components/AiChatDrawer';
 import { compileTopology, CompilationResult } from './engine/compiler';
 import { generateSmartEdges, findSuggestionsForNode, ConnectionSuggestion } from './engine/autoConnector';
+import { computeAutoLayout } from './engine/autoLayout';
 import { buildStackNodes } from './engine/stacks';
-import { ClusterInfo, ComponentDefinition, CardAdvisory, ClusterEndpoint } from './types';
-import { Layers, DownloadCloud, Zap, RefreshCw, Plus, Bot, Sparkles, Loader2 } from 'lucide-react';
+import { ClusterInfo, ComponentDefinition, CardAdvisory, CardAdvisoryAction, ClusterEndpoint } from './types';
+import { Layers, DownloadCloud, Zap, RefreshCw, Plus, Bot, Sparkles, Loader2, LayoutGrid } from 'lucide-react';
 
 const nodeTypes = {
   custom: CustomNode
@@ -68,6 +71,8 @@ export const AppContent: React.FC = () => {
   const advisorReqRef = useRef(0);
   const [isYamlModalOpen, setIsYamlModalOpen] = useState(false);
   const [isClusterModalOpen, setIsClusterModalOpen] = useState(false);
+  const [isMultiClusterOpen, setIsMultiClusterOpen] = useState(false);
+  const [multiClusterLinksCount, setMultiClusterLinksCount] = useState(0);
   const [isStacksModalOpen, setIsStacksModalOpen] = useState(false);
   const [isAiPipelineOpen, setIsAiPipelineOpen] = useState(false);
   const [isAuditModalOpen, setIsAuditModalOpen] = useState(false);
@@ -160,10 +165,13 @@ export const AppContent: React.FC = () => {
         }
       }));
 
+      setIsAdvisorModalOpen(true);
       setIsEvaluatingAi(true);
       setAdvisorLogs([]);
       setAdvisorSteps([]);
       setAdvisorLiveStream(null);
+      setAiAdvisorReport(null);
+      setAdvisoriesByNode({});
 
       try {
         const res = await fetch('/api/ai/advise-stream', {
@@ -225,6 +233,32 @@ export const AppContent: React.FC = () => {
                 ]);
               } else if (evt.type === 'advisories') {
                 setAdvisoriesByNode(evt.advisoriesByNode || {});
+              } else if (evt.type === 'recommended_edges' && Array.isArray(evt.edges) && evt.edges.length > 0) {
+                setEdges(prevEdges => {
+                  const existingPairs = new Set(prevEdges.map(e => `${e.source}->${e.target}`));
+                  const additions: Edge[] = [];
+                  evt.edges.forEach((re: any) => {
+                    if (!re.source || !re.target || re.source === re.target) return;
+                    const key = `${re.source}->${re.target}`;
+                    if (existingPairs.has(key)) return;
+                    existingPairs.add(key);
+                    additions.push({
+                      id: re.id || `ai-edge-${re.source}-${re.target}`,
+                      source: re.source,
+                      target: re.target,
+                      sourceHandle: 'network-out',
+                      targetHandle: 'network-in',
+                      animated: true,
+                      label: re.label || 'IA link',
+                      labelStyle: { fill: '#e9d5ff', fontSize: 10, fontFamily: 'monospace', fontWeight: 600 },
+                      labelBgStyle: { fill: '#1e1033', fillOpacity: 0.9 },
+                      labelBgPadding: [6, 3] as [number, number],
+                      labelBgBorderRadius: 6,
+                      style: { stroke: '#a855f7', strokeWidth: 2 }
+                    });
+                  });
+                  return additions.length > 0 ? [...prevEdges, ...additions] : prevEdges;
+                });
               } else if (evt.type === 'ai_stream') {
                 setAdvisorLiveStream({
                   tokens: evt.tokens || 0,
@@ -580,7 +614,7 @@ export const AppContent: React.FC = () => {
             g.configs.push(item);
           } else if (item.kind === 'Deployment' || item.kind === 'StatefulSet' || item.kind === 'Pod') {
             g.workloads.push(item);
-          } else if (item.kind === 'Service' || item.kind === 'Ingress') {
+          } else if (item.kind === 'Service' || item.kind === 'Ingress' || item.kind === 'Gateway' || item.kind === 'HTTPRoute') {
             g.networks.push(item);
           }
         });
@@ -591,9 +625,23 @@ export const AppContent: React.FC = () => {
           const ns = (g.namespace || 'default').toLowerCase();
           const key = g.key.toLowerCase();
           const nsRank =
-            ns === 'chatops' ? 1 : ns === 'monitoring' ? 2 : ns === 'messaging' ? 3 : 4;
+            ns === 'kgateway-system' || ns === 'gitops-system' || ns === 'argocd'
+              ? 0
+              : ns === 'chatops'
+              ? 1
+              : ns === 'monitoring'
+              ? 2
+              : ns === 'messaging'
+              ? 3
+              : 4;
           const compRank =
-            key.includes('mongo')
+            key.includes('sandbox-gateway')
+              ? 1
+              : key.includes('gitea')
+              ? 2
+              : key.includes('argocd')
+              ? 3
+              : key.includes('mongo')
               ? 1
               : key.includes('rocketchat')
               ? 2
@@ -748,6 +796,8 @@ export const AppContent: React.FC = () => {
                   category: 'POD',
                   image: container?.image || 'busybox',
                   clusterStatus: item.status,
+                  clusterHealth: item.health,
+                  clusterHealthReason: item.healthReason,
                   onTrigger: handleTrigger,
                   onViewYaml: handleViewNodeYaml
                 }
@@ -780,6 +830,8 @@ export const AppContent: React.FC = () => {
                   defaultUser: 'admin',
                   defaultPass: 'admin123',
                   clusterStatus: item.status,
+                  clusterHealth: item.health,
+                  clusterHealthReason: item.healthReason,
                   onTrigger: handleTrigger,
                   onViewYaml: handleViewNodeYaml
                 }
@@ -794,6 +846,26 @@ export const AppContent: React.FC = () => {
                 ? 'mongodb'
                 : undefined;
 
+            const envMap: Record<string, string> = {};
+            if (Array.isArray(container?.env)) {
+              container.env.forEach((e: any) => {
+                if (e?.name && typeof e?.value === 'string') {
+                  envMap[e.name] = e.value;
+                }
+              });
+            }
+            const runtimeText = [
+              ...(Array.isArray(container?.command) ? container.command : []),
+              ...(Array.isArray(container?.args) ? container.args : []),
+              ...Object.values(envMap)
+            ]
+              .join(' ')
+              .toLowerCase();
+
+            const containerPort = container?.ports?.[0]?.containerPort ?? null;
+            const hasExposedPort = containerPort !== null;
+            const workloadRole = hasExposedPort ? 'server' : 'worker';
+
             newNodes.push({
               id: `k8s-dep-${item.namespace}-${item.name}`,
               type: 'custom',
@@ -803,11 +875,17 @@ export const AppContent: React.FC = () => {
                 ...(appKind ? { appKind } : {}),
                 name: item.name,
                 namespace: item.namespace,
-                category: appKind === 'rocketchat' ? 'CHATOPS' : appKind === 'mongodb' ? 'DATABASE' : 'WORKLOAD',
+                category: appKind === 'rocketchat' ? 'CHATOPS' : appKind === 'mongodb' ? 'DATABASE' : hasExposedPort ? 'WORKLOAD' : 'WORKER',
                 replicas: item.spec?.replicas ?? 1,
                 image,
-                port: container?.ports?.[0]?.containerPort || 80,
+                port: containerPort,
+                hasExposedPort,
+                workloadRole,
+                envMap,
+                runtimeText,
                 clusterStatus: item.status,
+                clusterHealth: item.health,
+                clusterHealthReason: item.healthReason,
                 onTrigger: handleTrigger,
                 onViewYaml: handleViewNodeYaml
               }
@@ -817,6 +895,70 @@ export const AppContent: React.FC = () => {
           // Row 3: Services & Ingresses
           group.networks.forEach((item, idx) => {
             const y = 530 + idx * 210;
+            if (item.kind === 'Gateway') {
+              const listener = item.spec?.listeners?.[0];
+              newNodes.push({
+                id: `k8s-gw-${item.namespace}-${item.name}`,
+                type: 'custom',
+                position: { x: colX, y },
+                data: {
+                  type: 'gateway',
+                  name: item.name,
+                  namespace: item.namespace,
+                  category: 'GATEWAY API',
+                  gatewayClassName: item.spec?.gatewayClassName || 'kgateway',
+                  protocol: listener?.protocol || 'HTTP',
+                  port: listener?.port || 80,
+                  clusterStatus: item.status,
+                  clusterHealth: item.health,
+                  clusterHealthReason: item.healthReason,
+                  onTrigger: handleTrigger,
+                  onViewYaml: handleViewNodeYaml
+                }
+              });
+              return;
+            }
+
+            if (item.kind === 'HTTPRoute') {
+              const parentRef = item.spec?.parentRefs?.[0];
+              const firstRule = item.spec?.rules?.[0];
+              const backendRef = firstRule?.backendRefs?.[0];
+              const pathMatch = firstRule?.matches?.[0]?.path?.value || '/';
+              const isCrossCluster =
+                item.labels?.['k8s-visual-sandbox/cross-cluster'] === 'true' ||
+                backendRef?.kind === 'Backend' ||
+                String(backendRef?.group || '').includes('kgateway');
+              const targetCluster = item.labels?.['k8s-visual-sandbox/target-cluster'] || '';
+              newNodes.push({
+                id: `k8s-httproute-${item.namespace}-${item.name}`,
+                type: 'custom',
+                position: { x: colX, y },
+                data: {
+                  type: 'httproute',
+                  name: item.name,
+                  namespace: item.namespace,
+                  category: isCrossCluster ? `CROSS-CLUSTER → ${targetCluster || 'remoto'}` : 'GATEWAY API',
+                  parentGateway: parentRef?.name || 'sandbox-gateway',
+                  parentNamespace: parentRef?.namespace || 'kgateway-system',
+                  hostname: item.spec?.hostnames?.[0] || '',
+                  hostnames: item.spec?.hostnames || [],
+                  path: pathMatch,
+                  backendService: backendRef?.name || '',
+                  backendPort: backendRef?.port || 80,
+                  backendGroup: backendRef?.group || '',
+                  backendKind: backendRef?.kind || '',
+                  isCrossCluster,
+                  targetCluster,
+                  clusterStatus: item.status,
+                  clusterHealth: item.health,
+                  clusterHealthReason: item.healthReason,
+                  onTrigger: handleTrigger,
+                  onViewYaml: handleViewNodeYaml
+                }
+              });
+              return;
+            }
+
             if (item.kind === 'Ingress') {
               const rule = item.spec?.rules?.[0];
               newNodes.push({
@@ -1080,8 +1222,8 @@ export const AppContent: React.FC = () => {
 
   const handleUpdateNode = useCallback(
     (id: string, updatedData: any) => {
-      setNodes(nds =>
-        nds.map(node =>
+      setNodes(nds => {
+        const nextNodes = nds.map(node =>
           node.id === id
             ? {
                 ...node,
@@ -1092,11 +1234,25 @@ export const AppContent: React.FC = () => {
                 }
               }
             : node
-        )
-      );
+        );
+        // Reconcile edges automatically whenever node properties (namespace, backendService, parentGateway, env) change!
+        const smartEdges = generateSmartEdges(nextNodes);
+        setEdges(prevEdges => {
+          const smartPairs = new Set(smartEdges.map(e => `${e.source}->${e.target}`));
+          const keptAiEdges = prevEdges.filter(
+            e =>
+              e.id.startsWith('ai-edge-') &&
+              !smartPairs.has(`${e.source}->${e.target}`) &&
+              nextNodes.some(n => n.id === e.source) &&
+              nextNodes.some(n => n.id === e.target)
+          );
+          return [...smartEdges, ...keptAiEdges];
+        });
+        return nextNodes;
+      });
       setSelectedNode(prev => (prev && prev.id === id ? { ...prev, data: updatedData } : prev));
     },
-    [setNodes, handleTrigger, handleViewNodeYaml]
+    [setNodes, setEdges, handleTrigger, handleViewNodeYaml]
   );
 
   const handleDeleteNode = useCallback(
@@ -1118,11 +1274,11 @@ export const AppContent: React.FC = () => {
     await syncFromCluster(name, false);
   };
 
-  const handleCreateCluster = async (name: string, workers: number) => {
+  const handleCreateCluster = async (name: string, workers: number, installGitOps: boolean = true) => {
     const res = await fetch('/api/clusters', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ name, workers })
+      body: JSON.stringify({ name, workers, installGitOps })
     });
     if (!res.ok) {
       const errData = await res.json();
@@ -1211,6 +1367,525 @@ export const AppContent: React.FC = () => {
     const smartEdges = generateSmartEdges(nodes);
     setEdges(smartEdges);
   };
+
+  const handleAutoOrganize = useCallback(() => {
+    setNodes(currentNodes => computeAutoLayout(currentNodes, edges));
+    setTimeout(() => {
+      reactFlowInstance?.fitView({ padding: 0.14, duration: 400 });
+    }, 40);
+  }, [edges, setNodes, reactFlowInstance]);
+
+  // Apply one or multiple actionable AI advisories (1-click auto-fix or Resolve All)
+  const applyAdvisoryActions = useCallback(
+    (items: { nodeId: string; action: CardAdvisoryAction }[]) => {
+      if (!items.length) return;
+
+      let workingNodes = [...nodes];
+      let workingEdges = [...edges];
+      const resolvedActionIds = new Set<string>();
+
+      const addEdgeUnique = (
+        source: string,
+        target: string,
+        sourceHandle: string,
+        targetHandle: string,
+        color: string,
+        label?: string
+      ) => {
+        const exists = workingEdges.some(
+          e => (e.source === source && e.target === target) || (e.source === target && e.target === source)
+        );
+        if (exists) return;
+        workingEdges = [
+          ...workingEdges,
+          {
+            id: `e-aifix-${source}-${target}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 5)}`,
+            source,
+            target,
+            sourceHandle,
+            targetHandle,
+            animated: true,
+            ...(label
+              ? {
+                  label,
+                  labelStyle: { fill: '#e2e8f0', fontSize: 10, fontFamily: 'monospace', fontWeight: 600 },
+                  labelBgStyle: { fill: '#0b1622', fillOpacity: 0.9 },
+                  labelBgPadding: [6, 3] as [number, number],
+                  labelBgBorderRadius: 6
+                }
+              : {}),
+            style: { stroke: color, strokeWidth: 2 }
+          }
+        ];
+      };
+
+      items.forEach(({ action }, idx) => {
+        const p = action.payload || {};
+
+        if (action.type === 'create-httproute') {
+          const gwNode = workingNodes.find(n => n.id === p.gatewayId || n.data?.type === 'gateway');
+          const routeNs = p.namespace || p.serviceNamespace || 'default';
+          const targetSvcLower = String(p.serviceName || '').toLowerCase();
+          const svcNode =
+            workingNodes.find(
+              n =>
+                n.id === p.serviceId ||
+                ((n.data?.name || '').toLowerCase() === targetSvcLower &&
+                  (n.data?.namespace || 'default') === routeNs)
+            ) ||
+            workingNodes.find(
+              n =>
+                n.data?.type === 'deployment' &&
+                (n.data?.namespace || 'default') === routeNs &&
+                (targetSvcLower === (n.data?.name || '').toLowerCase() ||
+                  targetSvcLower.startsWith(`${(n.data?.name || '').toLowerCase()}-`))
+            );
+          const routeName = `${p.serviceName || 'app'}-route`;
+          let routeNode = workingNodes.find(
+            n => n.data?.type === 'httproute' && n.data?.name === routeName && (n.data?.namespace || 'default') === routeNs
+          );
+
+          if (!routeNode) {
+            const idealX = gwNode && svcNode
+              ? Math.round((gwNode.position.x + svcNode.position.x) / 2)
+              : (svcNode?.position.x || gwNode?.position.x || 360) + 120;
+            const idealY = (svcNode?.position.y || gwNode?.position.y || 340) + 180;
+
+            // Anti-collision slot finder so batch-created HTTPRoutes never stack on top of each other
+            const collides = (cx: number, cy: number) =>
+              workingNodes.some(
+                n => Math.abs((n.position?.x || 0) - cx) < 270 && Math.abs((n.position?.y || 0) - cy) < 170
+              );
+            let baseX = idealX;
+            let baseY = idealY;
+            for (let attempt = 0; attempt < 24 && collides(baseX, baseY); attempt++) {
+              const colOffset = (attempt % 4) * 290 - 290;
+              const rowOffset = Math.floor(attempt / 4) * 190;
+              baseX = idealX + colOffset;
+              baseY = idealY + rowOffset;
+            }
+
+            routeNode = {
+              id: `httproute-${routeNs}-${routeName}-${Date.now().toString(36)}-${idx}`,
+              type: 'custom',
+              position: { x: baseX, y: baseY },
+              data: {
+                type: 'httproute',
+                name: routeName,
+                namespace: routeNs,
+                category: 'GATEWAY API',
+                parentGateway: p.gatewayName || gwNode?.data?.name || 'sandbox-gateway',
+                parentNamespace: p.gatewayNamespace || gwNode?.data?.namespace || 'kgateway-system',
+                hostname: p.hostname || `${p.serviceName || 'app'}.local`,
+                path: p.path || '/',
+                backendService: p.serviceName || svcNode?.data?.name || 'app',
+                backendPort: Number(p.servicePort) || Number(svcNode?.data?.port) || 80,
+                onTrigger: handleTrigger,
+                onViewYaml: handleViewNodeYaml
+              }
+            };
+            workingNodes = [...workingNodes, routeNode];
+          }
+
+          if (gwNode) {
+            addEdgeUnique(gwNode.id, routeNode.id, 'network-out', 'network-in', '#06b6d4', 'Gateway API');
+          }
+          if (svcNode) {
+            addEdgeUnique(
+              routeNode.id,
+              svcNode.id,
+              'network-out',
+              'network-in',
+              '#14b8a6',
+              `${p.path || '/'} :${p.servicePort || svcNode.data?.port || 80}`
+            );
+          }
+          resolvedActionIds.add(action.id);
+        } else if (action.type === 'connect-gateway') {
+          const gwNode = workingNodes.find(n => n.id === p.gatewayId || n.data?.type === 'gateway');
+          if (gwNode && p.routeId) {
+            workingNodes = workingNodes.map(n =>
+              n.id === p.routeId
+                ? {
+                    ...n,
+                    data: {
+                      ...n.data,
+                      parentGateway: p.gatewayName || gwNode.data?.name || 'sandbox-gateway',
+                      parentNamespace: p.gatewayNamespace || gwNode.data?.namespace || 'kgateway-system'
+                    }
+                  }
+                : n
+            );
+            addEdgeUnique(gwNode.id, p.routeId, 'network-out', 'network-in', '#06b6d4', 'Gateway API');
+            resolvedActionIds.add(action.id);
+          }
+        } else if (action.type === 'connect-service') {
+          const svcNode = workingNodes.find(n => n.id === p.serviceId);
+          if (svcNode && p.routeId) {
+            workingNodes = workingNodes.map(n =>
+              n.id === p.routeId
+                ? {
+                    ...n,
+                    data: {
+                      ...n.data,
+                      backendService: p.serviceName || svcNode.data?.name,
+                      backendPort: Number(p.servicePort) || Number(svcNode.data?.port) || 80
+                    }
+                  }
+                : n
+            );
+            addEdgeUnique(
+              p.routeId,
+              svcNode.id,
+              'network-out',
+              'network-in',
+              '#14b8a6',
+              `/ :${p.servicePort || svcNode.data?.port || 80}`
+            );
+            resolvedActionIds.add(action.id);
+          }
+        } else if (action.type === 'create-service') {
+          const depNode = workingNodes.find(n => n.id === p.deploymentId);
+          const svcName = p.deploymentName || depNode?.data?.name || 'app';
+          const svcNs = p.namespace || depNode?.data?.namespace || 'default';
+          let svcNode = workingNodes.find(
+            n => n.data?.type === 'service' && n.data?.name === svcName && (n.data?.namespace || 'default') === svcNs
+          );
+          if (!svcNode) {
+            svcNode = {
+              id: `svc-${svcNs}-${svcName}-${Date.now().toString(36)}-${idx}`,
+              type: 'custom',
+              position: {
+                x: (depNode?.position.x || 300),
+                y: (depNode?.position.y || 300) + 210
+              },
+              data: {
+                type: 'service',
+                name: svcName,
+                namespace: svcNs,
+                category: 'NETWORK',
+                serviceType: 'ClusterIP',
+                port: Number(p.port) || 80,
+                targetPort: Number(p.port) || 80,
+                onTrigger: handleTrigger,
+                onViewYaml: handleViewNodeYaml
+              }
+            };
+            workingNodes = [...workingNodes, svcNode];
+          }
+          if (depNode) {
+            addEdgeUnique(depNode.id, svcNode.id, 'network-out', 'network-in', '#a855f7');
+          }
+          resolvedActionIds.add(action.id);
+        } else if (action.type === 'ensure-service-config') {
+          const depNode = workingNodes.find(n => n.id === p.deploymentId);
+          const svcName = p.serviceName || depNode?.data?.name || 'app';
+          const svcNs = p.namespace || depNode?.data?.namespace || 'default';
+          const targetPort = Number(p.port) || 80;
+          const desiredType = p.serviceType || 'ClusterIP';
+
+          let svcNode = workingNodes.find(
+            n =>
+              (n.data?.type === 'service' || n.data?.type === 'headless-service') &&
+              (n.data?.name || '').toLowerCase() === svcName.toLowerCase() &&
+              (n.data?.namespace || 'default') === svcNs
+          );
+
+          if (svcNode) {
+            workingNodes = workingNodes.map(n =>
+              n.id === svcNode!.id
+                ? {
+                    ...n,
+                    data: {
+                      ...n.data,
+                      serviceType: desiredType,
+                      port: targetPort,
+                      targetPort
+                    }
+                  }
+                : n
+            );
+          } else {
+            svcNode = {
+              id: `svc-${svcNs}-${svcName}-${Date.now().toString(36)}-${idx}`,
+              type: 'custom',
+              position: {
+                x: depNode?.position.x || 300,
+                y: (depNode?.position.y || 300) + 210
+              },
+              data: {
+                type: 'service',
+                name: svcName,
+                namespace: svcNs,
+                category: 'NETWORK',
+                serviceType: desiredType,
+                port: targetPort,
+                targetPort,
+                onTrigger: handleTrigger,
+                onViewYaml: handleViewNodeYaml
+              }
+            };
+            workingNodes = [...workingNodes, svcNode];
+          }
+
+          if (depNode) {
+            addEdgeUnique(depNode.id, svcNode.id, 'network-out', 'network-in', '#a855f7');
+          }
+          if (p.ensureNoGateway && svcNode) {
+            // Remove any HTTPRoute edge mistakenly targeting an internal DB service
+            workingEdges = workingEdges.filter(e => {
+              const otherId = e.source === svcNode!.id ? e.target : e.target === svcNode!.id ? e.source : null;
+              if (!otherId) return true;
+              const otherNode = workingNodes.find(n => n.id === otherId);
+              return otherNode?.data?.type !== 'httproute' && otherNode?.data?.type !== 'gateway';
+            });
+          }
+          resolvedActionIds.add(action.id);
+        } else if (action.type === 'add-stack') {
+          const stackId = p.stackId || 'observability-full';
+          const maxX = workingNodes.reduce((m, n) => Math.max(m, n.position?.x || 0), 0);
+          const offsetX = maxX > 0 ? maxX + 360 : 60;
+          const builtNodes = buildStackNodes(
+            stackId,
+            {
+              onTrigger: handleTrigger,
+              onViewYaml: handleViewNodeYaml
+            },
+            offsetX,
+            0
+          );
+          const existingKeys = new Set(
+            workingNodes.map(n => `${n.data?.type}:${n.data?.namespace || 'default'}:${(n.data?.name || '').toLowerCase()}`)
+          );
+          const newStackNodes = (Array.isArray(builtNodes) ? builtNodes : []).filter(
+            n => !existingKeys.has(`${n.data?.type}:${n.data?.namespace || 'default'}:${(n.data?.name || '').toLowerCase()}`)
+          );
+          workingNodes = [...workingNodes, ...newStackNodes];
+          workingEdges = generateSmartEdges(workingNodes);
+          resolvedActionIds.add(action.id);
+        } else if (action.type === 'add-test-pod') {
+          const podName = p.name || 'sandbox-test-suite';
+          const podNs = p.namespace || 'testing';
+          const podPort = Number(p.port) || 8080;
+          const testTarget = p.testTarget || 'all';
+          let tpNode = workingNodes.find(
+            n => n.data?.type === 'test-pod' && (n.data?.name || '').toLowerCase() === podName.toLowerCase()
+          );
+          if (!tpNode) {
+            const maxX = workingNodes.reduce((m, n) => Math.max(m, n.position?.x || 0), 0);
+            tpNode = {
+              id: `testpod-${podNs}-${podName}-${Date.now().toString(36)}-${idx}`,
+              type: 'custom',
+              position: { x: maxX > 0 ? maxX + 320 : 280, y: 260 },
+              data: {
+                type: 'test-pod',
+                testTarget,
+                name: podName,
+                namespace: podNs,
+                category: 'TESTING',
+                image: 'python:3.12-alpine',
+                port: podPort,
+                replicas: 1,
+                onTrigger: handleTrigger,
+                onViewYaml: handleViewNodeYaml
+              }
+            };
+            workingNodes = [...workingNodes, tpNode];
+          }
+          if (p.connectGateway) {
+            const gwNode = workingNodes.find(n => n.data?.type === 'gateway');
+            if (gwNode) {
+              const routeName = `${podName}-route`;
+              let rtNode = workingNodes.find(
+                n => n.data?.type === 'httproute' && n.data?.name === routeName && (n.data?.namespace || 'default') === podNs
+              );
+              if (!rtNode) {
+                rtNode = {
+                  id: `httproute-${podNs}-${routeName}-${Date.now().toString(36)}-${idx}`,
+                  type: 'custom',
+                  position: { x: tpNode.position.x, y: tpNode.position.y + 200 },
+                  data: {
+                    type: 'httproute',
+                    name: routeName,
+                    namespace: podNs,
+                    category: 'GATEWAY API',
+                    parentGateway: gwNode.data?.name || 'sandbox-gateway',
+                    parentNamespace: gwNode.data?.namespace || 'kgateway-system',
+                    hostname: `${podName}.local`,
+                    path: '/',
+                    backendService: podName,
+                    backendPort: podPort,
+                    onTrigger: handleTrigger,
+                    onViewYaml: handleViewNodeYaml
+                  }
+                };
+                workingNodes = [...workingNodes, rtNode];
+              }
+              addEdgeUnique(gwNode.id, rtNode.id, 'network-out', 'network-in', '#06b6d4', 'Gateway API');
+              addEdgeUnique(rtNode.id, tpNode.id, 'network-out', 'network-in', '#14b8a6', `/ :${podPort}`);
+            }
+          }
+          resolvedActionIds.add(action.id);
+                } else if (action.type === 'repair-cluster-resource') {
+          if (p.kind === 'HTTPRoute' && p.name && p.namespace) {
+            const fixedYaml = yaml.dump(
+              {
+                apiVersion: 'gateway.networking.k8s.io/v1',
+                kind: 'HTTPRoute',
+                metadata: { name: p.name, namespace: p.namespace },
+                spec: {
+                  parentRefs: [{ name: p.parentGateway || 'sandbox-gateway', namespace: p.parentNamespace || 'kgateway-system' }],
+                  ...(p.hostname ? { hostnames: [p.hostname] } : {}),
+                  rules: [
+                    {
+                      matches: [{ path: { type: 'PathPrefix', value: p.path || '/' } }],
+                      backendRefs: [{ name: p.backendService, port: Number(p.backendPort) || 80 }]
+                    }
+                  ]
+                }
+              },
+              { indent: 2 }
+            );
+            workingNodes = workingNodes.map(n =>
+              n.id === p.nodeId
+                ? {
+                    ...n,
+                    data: {
+                      ...n.data,
+                      backendPort: Number(p.backendPort) || 80,
+                      clusterHealth: 'ok',
+                      clusterHealthReason: '',
+                      clusterStatus: 'Accepted: True'
+                    }
+                  }
+                : n
+            );
+            // Apply live repair directly to Kubernetes cluster and re-sync
+            if (activeCluster) {
+              fetch('/api/deploy', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ cluster: activeCluster, manifestsYaml: fixedYaml })
+              })
+                .then(() => setTimeout(() => syncFromCluster(activeCluster, true), 1200))
+                .catch(() => {});
+            }
+            resolvedActionIds.add(action.id);
+          }
+        } else if (action.type === 'auto-connect-all') {
+          workingEdges = generateSmartEdges(workingNodes);
+          resolvedActionIds.add(action.id);
+        }
+      });
+
+      // Ensure all newly created/updated nodes have smart connections preserved
+      const smartMerged = generateSmartEdges(workingNodes);
+      smartMerged.forEach(se => {
+        const exists = workingEdges.some(
+          e => (e.source === se.source && e.target === se.target) || (e.source === se.target && e.target === se.source)
+        );
+        if (!exists) workingEdges = [...workingEdges, se];
+      });
+
+      // Remove resolved advisories from advisoriesByNode & node.data.advisories
+      const nextMap: Record<string, CardAdvisory[]> = {};
+      Object.entries(advisoriesByNode).forEach(([nid, list]) => {
+        const remaining = (list || []).filter(adv => !adv.action || !resolvedActionIds.has(adv.action.id));
+        if (remaining.length > 0) nextMap[nid] = remaining;
+      });
+
+      workingNodes = workingNodes.map(n => ({
+        ...n,
+        data: {
+          ...n.data,
+          advisories: nextMap[n.id] || []
+        }
+      }));
+
+      setNodes(workingNodes);
+      setEdges(workingEdges);
+      setAdvisoriesByNode(nextMap);
+      setSelectedNode(prev => (prev ? workingNodes.find(n => n.id === prev.id) || prev : null));
+
+      // Post-fix automatic validation: re-evaluate deterministic motor rules on the updated graph
+      setTimeout(() => {
+        evaluateTopologyAdvisories(workingNodes, workingEdges, { useLlm: false });
+      }, 250);
+    },
+    [nodes, edges, advisoriesByNode, setNodes, setEdges, handleTrigger, handleViewNodeYaml, evaluateTopologyAdvisories]
+  );
+
+  const handleApplyAdvisoryAction = useCallback(
+    (nodeId: string, action: CardAdvisoryAction) => {
+      applyAdvisoryActions([{ nodeId, action }]);
+    },
+    [applyAdvisoryActions]
+  );
+
+  const handleResolveAllAdvisories = useCallback(
+    (onlyNodeId?: string) => {
+      const batch: { nodeId: string; action: CardAdvisoryAction }[] = [];
+      Object.entries(advisoriesByNode).forEach(([nid, list]) => {
+        if (onlyNodeId && nid !== onlyNodeId) return;
+        (list || []).forEach(adv => {
+          if (adv.action) batch.push({ nodeId: nid, action: adv.action });
+        });
+      });
+      applyAdvisoryActions(batch);
+    },
+    [advisoriesByNode, applyAdvisoryActions]
+  );
+
+  // Save human-edited YAML (after AI validation) + optionally propagate fixes to dependent resources & revalidate
+  const handleSaveManualYaml = useCallback(
+    (
+      nodeId: string,
+      customYaml: string | undefined,
+      syncedNodeData: Record<string, any> = {},
+      propagations: { nodeId: string; patch: Record<string, any> }[] = []
+    ) => {
+      const propMap = new Map<string, Record<string, any>>();
+      propagations.forEach(p => propMap.set(p.nodeId, p.patch));
+
+      const nextNodes = nodes.map(n => {
+        if (n.id === nodeId) {
+          const updatedData = {
+            ...n.data,
+            ...syncedNodeData,
+            customYaml
+          };
+          if (customYaml === undefined) delete updatedData.customYaml;
+          return { ...n, data: updatedData };
+        }
+        if (propMap.has(n.id)) {
+          const patch = propMap.get(n.id)!;
+          const updatedData = { ...n.data, ...patch };
+          if (patch.customYaml === undefined) delete updatedData.customYaml;
+          return { ...n, data: updatedData };
+        }
+        return n;
+      });
+
+      const smartEdges = generateSmartEdges(nextNodes);
+      const mergedEdges = [...edges];
+      smartEdges.forEach(se => {
+        const exists = mergedEdges.some(
+          e => (e.source === se.source && e.target === se.target) || (e.source === se.target && e.target === se.source)
+        );
+        if (!exists) mergedEdges.push(se);
+      });
+
+      setNodes(nextNodes);
+      setEdges(mergedEdges);
+      setSelectedNode(prev => (prev ? nextNodes.find(n => n.id === prev.id) || prev : null));
+
+      // Re-run deterministic AI validation across the whole topology after manual YAML save
+      setTimeout(() => {
+        evaluateTopologyAdvisories(nextNodes, mergedEdges, { useLlm: false });
+      }, 200);
+    },
+    [nodes, edges, setNodes, setEdges, evaluateTopologyAdvisories]
+  );
 
   // Apply single suggestion
   const handleApplySuggestion = (s: ConnectionSuggestion) => {
@@ -1451,6 +2126,7 @@ export const AppContent: React.FC = () => {
         activeCluster={activeCluster}
         onSelectCluster={handleSelectCluster}
         onOpenNewCluster={() => setIsClusterModalOpen(true)}
+        onOpenMultiCluster={() => setIsMultiClusterOpen(true)}
         onOpenStacksModal={() => setIsStacksModalOpen(true)}
         onOpenAiPipeline={() => setIsAiPipelineOpen(true)}
         onOpenAccessPortal={() => handleOpenAccessForService(null)}
@@ -1467,6 +2143,7 @@ export const AppContent: React.FC = () => {
         isDeploying={isDeploying}
         totalResources={compilation.summary.total}
         endpointsCount={clusterEndpoints.length}
+        multiClusterLinksCount={multiClusterLinksCount}
       />
 
       {/* Main Workspace */}
@@ -1506,6 +2183,15 @@ export const AppContent: React.FC = () => {
               >
                 <Zap className="w-3.5 h-3.5 text-sky-400 fill-sky-400" />
                 <span>Auto-Conectar</span>
+              </button>
+
+              <button
+                onClick={handleAutoOrganize}
+                className="flex items-center gap-1.5 px-3 py-1 bg-indigo-500/20 hover:bg-indigo-500/30 text-indigo-300 border border-indigo-500/40 rounded-lg text-xs font-bold transition-all shadow-sm cursor-pointer"
+                title="Reorganizar cards por stack/camadas minimizando cruzamento de linhas e enquadrando na tela"
+              >
+                <LayoutGrid className="w-3.5 h-3.5 text-indigo-400" />
+                <span>Auto-Organizar</span>
               </button>
 
               {activeCluster && (
@@ -1627,6 +2313,7 @@ export const AppContent: React.FC = () => {
         <InspectorModal
           selectedNode={selectedNode}
           allNodes={nodes}
+          activeCluster={activeCluster}
           initialTab={inspectorTab}
           onClose={() => setSelectedNode(null)}
           onUpdateNode={handleUpdateNode}
@@ -1638,6 +2325,10 @@ export const AppContent: React.FC = () => {
             evaluateTopologyAdvisories(nodes, edges, { triggerNodeId: nodeId, useLlm: true })
           }
           onApplySuggestion={handleApplySuggestion}
+          onApplyAdvisoryAction={handleApplyAdvisoryAction}
+          onResolveAllCardAdvisories={nodeId => handleResolveAllAdvisories(nodeId)}
+          allEdges={edges}
+          onSaveManualYaml={handleSaveManualYaml}
           nodeYaml={selectedNode ? compilation.nodeYamlMap[selectedNode.id] : undefined}
           endpoint={selectedEndpoint}
           onOpenAccessPortal={serviceId => handleOpenAccessForService(serviceId)}
@@ -1654,6 +2345,10 @@ export const AppContent: React.FC = () => {
         edges={edges}
         endpoints={clusterEndpoints}
         onOpenAccessPortal={() => handleOpenAccessForService(null)}
+        onFixWithAi={() => {
+          setIsAiPipelineOpen(false);
+          evaluateTopologyAdvisories(nodes, edges, { useLlm: true });
+        }}
         initialMode={aiInitialMode}
         onClearInitialMode={() => setAiInitialMode(null)}
         onApplyChannelFixes={handleApplyChannelFixes}
@@ -1662,6 +2357,24 @@ export const AppContent: React.FC = () => {
             syncFromCluster(activeCluster, true);
             fetchClusterEndpoints(activeCluster);
           }
+        }}
+      />
+
+      {/* Collapsible Intelligent AI Chat Bar */}
+      <AiChatDrawer
+        activeCluster={activeCluster}
+        nodes={nodes}
+        edges={edges}
+        onExecuteActions={actions =>
+          applyAdvisoryActions(actions.map(action => ({ nodeId: 'chat', action })))
+        }
+        onOpenAdvisor={() => {
+          setIsAdvisorModalOpen(true);
+          evaluateTopologyAdvisories(nodes, edges, { useLlm: true });
+        }}
+        onOpenPipeline={() => {
+          setAiInitialMode('plan');
+          setIsAiPipelineOpen(true);
         }}
       />
 
@@ -1699,6 +2412,8 @@ export const AppContent: React.FC = () => {
         nodes={nodes}
         onReEvaluate={() => evaluateTopologyAdvisories(nodes, edges, { useLlm: true })}
         onSelectCard={handleViewNodeSuggestions}
+        onApplyAdvisoryAction={handleApplyAdvisoryAction}
+        onResolveAllAdvisories={() => handleResolveAllAdvisories()}
         onOpenPlanPipeline={() => {
           setAiInitialMode('plan');
           setIsAiPipelineOpen(true);
@@ -1710,6 +2425,14 @@ export const AppContent: React.FC = () => {
         onClose={() => setIsStacksModalOpen(false)}
         onApplyStack={handleApplyStack}
         activeCluster={activeCluster}
+      />
+
+      <MultiClusterModal
+        isOpen={isMultiClusterOpen}
+        onClose={() => setIsMultiClusterOpen(false)}
+        activeCluster={activeCluster}
+        onSelectCluster={handleSelectCluster}
+        onLinksCountChange={setMultiClusterLinksCount}
       />
 
       <YamlModal
@@ -1726,6 +2449,19 @@ export const AppContent: React.FC = () => {
         onCreateCluster={handleCreateCluster}
         onDeleteCluster={handleDeleteCluster}
         onSelectCluster={handleSelectCluster}
+        onInstallGitOps={async (clusterName: string) => {
+          const res = await fetch(`/api/clusters/${encodeURIComponent(clusterName)}/gitops/install`, {
+            method: 'POST'
+          });
+          if (!res.ok) {
+            const errData = await res.json().catch(() => ({}));
+            throw new Error(errData.error || 'Falha ao instalar GitOps (Gitea + ArgoCD).');
+          }
+          await fetchClusters();
+          if (clusterName === activeCluster) {
+            await fetchClusterEndpoints(clusterName);
+          }
+        }}
       />
 
       <DeployResultModal

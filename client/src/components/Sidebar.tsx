@@ -29,8 +29,9 @@ import {
 } from 'lucide-react';
 import { ComponentDefinition } from '../types';
 import { AVAILABLE_STACKS } from '../engine/stacks';
+import catalogRegistry from '../catalog/registry.json';
 
-export const availableComponents: ComponentDefinition[] = [
+const baseComponents: ComponentDefinition[] = [
   // Cluster Infra
   {
     type: 'control-plane',
@@ -604,6 +605,63 @@ export const availableComponents: ComponentDefinition[] = [
     }
   },
   {
+    type: 'gateway',
+    label: 'Gateway (kgateway)',
+    category: 'network',
+    description: 'Ponto de entrada nativo Kubernetes Gateway API gerenciado pelo kgateway (Envoy)',
+    icon: 'Globe',
+    defaultData: {
+      type: 'gateway',
+      name: 'sandbox-gateway',
+      namespace: 'kgateway-system',
+      category: 'GATEWAY API',
+      gatewayClassName: 'kgateway',
+      protocol: 'HTTP',
+      port: 80
+    }
+  },
+  {
+    type: 'httproute',
+    label: 'HTTPRoute (Gateway API)',
+    category: 'network',
+    description: 'Roteia tráfego HTTP do kgateway (Gateway) para um Service do cluster',
+    icon: 'Share2',
+    defaultData: {
+      type: 'httproute',
+      name: 'app-route',
+      namespace: 'default',
+      category: 'GATEWAY API',
+      parentGateway: 'sandbox-gateway',
+      parentNamespace: 'kgateway-system',
+      hostname: 'app.local',
+      path: '/',
+      backendService: '',
+      backendPort: 80
+    }
+  },
+  {
+    type: 'httproute',
+    label: 'HTTPRoute Cross-Cluster (kgateway)',
+    category: 'network',
+    description: 'Encaminha tráfego HTTP do sandbox-gateway para um Backend remoto de outro cluster via kgateway',
+    icon: 'Share2',
+    defaultData: {
+      type: 'httproute',
+      name: 'cross-cluster-route',
+      namespace: 'kgateway-system',
+      category: 'CROSS-CLUSTER → remoto',
+      parentGateway: 'sandbox-gateway',
+      parentNamespace: 'kgateway-system',
+      hostname: 'rmq.teste-app2.local',
+      path: '/',
+      backendService: 'remote-teste-app2',
+      backendGroup: 'gateway.kgateway.dev',
+      backendKind: 'Backend',
+      isCrossCluster: true,
+      targetCluster: 'teste-app2'
+    }
+  },
+  {
     type: 'ingress',
     label: 'Ingress HTTP',
     category: 'network',
@@ -616,6 +674,142 @@ export const availableComponents: ComponentDefinition[] = [
       category: 'KUBERNETES',
       host: 'app.local',
       path: '/'
+    }
+  },
+  {
+    type: 'test-pod',
+    label: 'Suite de Testes (All-in-One)',
+    category: 'testing',
+    description: 'Pod HTTP (:8080) com endpoints /health, /metrics, /test/rabbitmq, /test/alertmanager e /test/rocketchat — conectável ao kgateway',
+    icon: 'Activity',
+    defaultData: {
+      type: 'test-pod',
+      testTarget: 'all',
+      name: 'sandbox-test-suite',
+      namespace: 'testing',
+      category: 'TESTING',
+      image: 'python:3.12-alpine',
+      port: 8080,
+      replicas: 1
+    }
+  },
+  {
+    type: 'test-pod',
+    label: 'Test Pod — RabbitMQ',
+    category: 'testing',
+    description: 'Testa conexão AMQP/HTTP API, filas e publicação de mensagens no RabbitMQ Broker',
+    icon: 'Radio',
+    defaultData: {
+      type: 'test-pod',
+      testTarget: 'rabbitmq',
+      name: 'test-rabbitmq',
+      namespace: 'messaging',
+      category: 'TESTING',
+      image: 'python:3.12-alpine',
+      port: 8080,
+      replicas: 1
+    }
+  },
+  {
+    type: 'test-pod',
+    label: 'Test Pod — Alertas & Rocket.Chat',
+    category: 'testing',
+    description: 'Dispara alerta sintético no Alertmanager (/api/v2/alerts) e valida entrega no Rocket.Chat',
+    icon: 'Bell',
+    defaultData: {
+      type: 'test-pod',
+      testTarget: 'alertmanager',
+      name: 'test-alerts',
+      namespace: 'monitoring',
+      category: 'TESTING',
+      image: 'python:3.12-alpine',
+      port: 8080,
+      replicas: 1
+    }
+  },
+  {
+    type: 'test-pod',
+    label: 'Test Pod — Gerador de Métricas',
+    category: 'testing',
+    description: 'Expõe /metrics em formato Prometheus (prometheus.io/scrape=true) para validar coleta e dashboards',
+    icon: 'BarChart3',
+    defaultData: {
+      type: 'test-pod',
+      testTarget: 'metrics',
+      name: 'test-metrics-gen',
+      namespace: 'monitoring',
+      category: 'TESTING',
+      image: 'python:3.12-alpine',
+      port: 8080,
+      replicas: 1
+    }
+  },
+  {
+    type: 'test-pod',
+    label: 'Producer — RabbitMQ Cross-Cluster',
+    category: 'testing',
+    description: 'Publica mensagens JSON contínuas via kgateway (Host Header) na fila de outro cluster com logs em tempo real',
+    icon: 'Radio',
+    defaultData: {
+      type: 'test-pod',
+      testTarget: 'rmq-producer',
+      name: 'msg-producer',
+      namespace: 'messaging',
+      category: 'WORKER',
+      image: 'python:3.12-alpine',
+      port: null,
+      hasExposedPort: false,
+      workloadRole: 'worker',
+      replicas: 1,
+      targetHost: 'rmq.teste-app2.local',
+      queueName: 'cross-cluster-events',
+      intervalSec: 5,
+      envMap: {
+        TARGET_HOST: 'rmq.teste-app2.local',
+        QUEUE_NAME: 'cross-cluster-events'
+      },
+      runtimeText: 'sandbox-gateway.kgateway-system.svc.cluster.local rmq.teste-app2.local cross-cluster-events'
+    }
+  },
+  {
+    type: 'test-pod',
+    label: 'Consumer — RabbitMQ Queue',
+    category: 'testing',
+    description: 'Garante a fila no RabbitMQ local e consome mensagens em tempo real gravando logs estruturados',
+    icon: 'Activity',
+    defaultData: {
+      type: 'test-pod',
+      testTarget: 'rmq-consumer',
+      name: 'msg-consumer',
+      namespace: 'messaging',
+      category: 'WORKER',
+      image: 'python:3.12-alpine',
+      port: null,
+      hasExposedPort: false,
+      workloadRole: 'worker',
+      replicas: 1,
+      queueName: 'cross-cluster-events',
+      envMap: {
+        QUEUE_NAME: 'cross-cluster-events'
+      },
+      runtimeText: 'rabbitmq-broker.messaging.svc.cluster.local /get cross-cluster-events'
+    }
+  },
+  {
+    type: 'test-pod',
+    label: 'Echo API — Multi-Cluster Probe',
+    category: 'testing',
+    description: 'API HTTP JSON (:8080) que retorna pod, host e path — ideal para testar rotas locais e cross-cluster no kgateway',
+    icon: 'Globe',
+    defaultData: {
+      type: 'test-pod',
+      testTarget: 'echo-api',
+      name: 'echo-api',
+      namespace: 'default',
+      category: 'TESTING',
+      image: 'python:3.12-alpine',
+      port: 8080,
+      replicas: 1
     }
   },
   {
@@ -656,8 +850,14 @@ const iconComponentMap: Record<string, React.ReactNode> = {
   GitBranch: <GitBranch className="w-4 h-4 text-orange-300" />,
   Inbox: <Inbox className="w-4 h-4 text-cyan-400" />,
   Shield: <Shield className="w-4 h-4 text-rose-400" />,
-  UserCheck: <UserCheck className="w-4 h-4 text-emerald-400" />
+  UserCheck: <UserCheck className="w-4 h-4 text-emerald-400" />,
+  RefreshCw: <RefreshCw className="w-4 h-4 text-cyan-400" />
 };
+
+export const availableComponents: ComponentDefinition[] = [
+  ...baseComponents,
+  ...((catalogRegistry.components || []) as ComponentDefinition[])
+];
 
 interface SidebarProps {
   onApplyStack: (stackId: string, mode: 'add' | 'replace') => void;
@@ -801,6 +1001,8 @@ export const Sidebar: React.FC<SidebarProps> = ({ onApplyStack, onOpenStacksModa
               { id: 'observability', label: '📊 Observab.' },
               { id: 'chatops', label: '💬 ChatOps' },
               { id: 'messaging', label: '🐇 RabbitMQ' },
+              ...(catalogRegistry.categories || []),
+              { id: 'testing', label: '🧪 Testes' },
               { id: 'cluster', label: 'Cluster' },
               { id: 'workload', label: 'Workloads' },
               { id: 'network', label: 'Rede' },

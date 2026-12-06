@@ -12,6 +12,7 @@ import {
   Bot,
   History,
   Globe,
+  Network,
   Zap
 } from 'lucide-react';
 import { ClusterInfo } from '../types';
@@ -21,6 +22,7 @@ interface HeaderProps {
   activeCluster: string | null;
   onSelectCluster: (name: string) => void;
   onOpenNewCluster: () => void;
+  onOpenMultiCluster: () => void;
   onOpenStacksModal: () => void;
   onOpenAiPipeline: () => void;
   onOpenAccessPortal: () => void;
@@ -34,6 +36,7 @@ interface HeaderProps {
   isDeploying: boolean;
   totalResources: number;
   endpointsCount?: number;
+  multiClusterLinksCount?: number;
 }
 
 export const Header: React.FC<HeaderProps> = ({
@@ -41,6 +44,7 @@ export const Header: React.FC<HeaderProps> = ({
   activeCluster,
   onSelectCluster,
   onOpenNewCluster,
+  onOpenMultiCluster,
   onOpenStacksModal,
   onOpenAiPipeline,
   onOpenAccessPortal,
@@ -53,7 +57,8 @@ export const Header: React.FC<HeaderProps> = ({
   onSyncFromCluster,
   isDeploying,
   totalResources,
-  endpointsCount = 0
+  endpointsCount = 0,
+  multiClusterLinksCount = 0
 }) => {
   return (
     <header className="h-16 bg-[#0c141d] border-b border-[#1b2b3a] px-6 flex items-center justify-between z-20 select-none">
@@ -122,6 +127,21 @@ export const Header: React.FC<HeaderProps> = ({
             <Plus className="w-3.5 h-3.5" /> Novo
           </button>
         </div>
+
+        {/* Multi-Cluster Flow Button */}
+        <button
+          onClick={onOpenMultiCluster}
+          className="flex items-center gap-1.5 px-3 py-2 bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 text-xs font-bold rounded-lg border border-emerald-500/40 transition-all cursor-pointer shadow-sm"
+          title="Abrir Flow Multi-Cluster (Gateway API / kgateway) para visualizar e conectar clusters"
+        >
+          <Network className="w-4 h-4 text-emerald-400" />
+          <span>Multi-Cluster</span>
+          {multiClusterLinksCount > 0 && (
+            <span className="text-[10px] font-mono px-1.5 py-0.2 rounded-full bg-emerald-500/25 text-emerald-200 border border-emerald-400/40">
+              {multiClusterLinksCount}
+            </span>
+          )}
+        </button>
 
         {/* Dedicated Stacks Catalog Button */}
         <button

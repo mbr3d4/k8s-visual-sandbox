@@ -52,6 +52,9 @@ const getNodeIcon = (nodeType: string, data: any): React.ReactNode => {
     'deployment': <Layers className="w-4 h-4 text-purple-400" />,
     'pod': <Box className="w-4 h-4 text-blue-400" />,
     'ingress': <Globe className="w-4 h-4 text-emerald-400" />,
+    'gateway': <Globe className="w-4 h-4 text-cyan-400" />,
+    'httproute': <GitBranch className="w-4 h-4 text-teal-400" />,
+    'test-pod': <Activity className="w-4 h-4 text-lime-400" />,
     'endpoints': <Sliders className="w-4 h-4 text-teal-400" />,
     'pvc': <HardDrive className="w-4 h-4 text-yellow-400" />,
     'prometheusrule': <Bell className="w-4 h-4 text-rose-400" />,
@@ -68,8 +71,11 @@ const getNodeIcon = (nodeType: string, data: any): React.ReactNode => {
   return iconMap[nodeType] || <Box className="w-4 h-4 text-cyan-400" />;
 };
 
-const getAccentBorder = (nodeType: string, selected: boolean): string => {
+const getAccentBorder = (nodeType: string, selected: boolean, isBroken: boolean): string => {
+  if (isBroken) return 'border-rose-500 shadow-rose-900/70 ring-2 ring-rose-500/40 animate-pulse';
   if (selected) return 'border-sky-400 shadow-sky-900/50 scale-[1.02]';
+  if (nodeType === 'test-pod') return 'border-lime-500/50 hover:border-lime-400/90';
+  if (nodeType === 'gateway' || nodeType === 'httproute') return 'border-cyan-500/50 hover:border-cyan-400/90';
   if (nodeType.startsWith('rabbitmq-')) return 'border-orange-500/40 hover:border-orange-400/80';
   if (nodeType === 'rocketchat-webhook') return 'border-rose-500/40 hover:border-rose-400/80';
   return 'border-[#1e3a4b] hover:border-[#2e5770]';
@@ -77,8 +83,9 @@ const getAccentBorder = (nodeType: string, selected: boolean): string => {
 
 export const CustomNode = memo(({ id, data, selected }: NodeProps) => {
   const nodeType = data.type || 'deployment';
+  const isBroken = data.clusterHealth === 'error';
   const icon = getNodeIcon(nodeType, data);
-  const borderClass = getAccentBorder(nodeType, !!selected);
+  const borderClass = getAccentBorder(nodeType, !!selected, isBroken);
 
   const portsDisplay =
     Array.isArray(data.extraPorts) && data.extraPorts.length > 0
@@ -87,8 +94,13 @@ export const CustomNode = memo(({ id, data, selected }: NodeProps) => {
 
   return (
     <div
-      className={`min-w-[228px] max-w-[288px] bg-[#0c1e28] border-2 rounded-xl text-xs text-gray-200 shadow-2xl transition-all duration-200 ${borderClass}`}
+      className={`min-w-[228px] max-w-[288px] ${isBroken ? 'bg-[#1d0b12]' : 'bg-[#0c1e28]'} border-2 rounded-xl text-xs text-gray-200 shadow-2xl transition-all duration-200 ${borderClass}`}
     >
+      {isBroken && (
+        <div className="px-2.5 py-1 bg-rose-600/30 border-b border-rose-500/50 rounded-t-[10px] text-[10px] font-bold text-rose-200 flex items-center gap-1.5">
+          <span>🔴 QUEBRADO NO CLUSTER</span>
+        </div>
+      )}
       {/* Top Connection Handles */}
       <div className="flex justify-around items-center px-4 -mt-2">
         <div className="relative group">
