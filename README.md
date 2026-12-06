@@ -51,16 +51,55 @@ Plataforma local interativa para **projetar, validar, versionar em GitOps (Gitea
 
 ---
 
-## 📸 Galeria de Capturas
+## 📸 Tour Visual da Plataforma (`v2 — main`)
 
-### 🆕 Capturas da v2 (`./imagens/` — 22 Telas HD)
+### 1. Canvas Visual, Auto-Organização & Terminal `kubectl` Embarcado
+Visão geral do canvas ReactFlow sincronizado com o cluster Kind real (`cluster-girops3`), exibindo stacks organizadas por faixas (`GitOps`, `ChatOps`, `RabbitMQ`), barra de ações (`Auto-Conectar`, `Auto-Organizar`, `Sincronizar`, `Plan IA`), Chat Co-Pilot IA e terminal `kubectl` com `--context` automático no rodapé.
 
-![K8s Visual Sandbox v2 — Visão Geral](./imagens/v2-01.png)
+![Canvas Visual, Auto-Organização e Terminal kubectl](./imagens/v2-04.png)
 
-![K8s Visual Sandbox v2 — Fluxo GitOps, IA & Auditoria LLMOps](./imagens/v2-10.png)
+### 2. Pipeline SRE IA Concluída com GitOps (`Gitea + ArgoCD + Kustomize`)
+Execução completa em 6 etapas SSE (`100% TESTES OK` • `7/7 testes passaram`), com commit versionado no Gitea (`b891ea04`), reconciliação `ArgoCD: Synced / Healthy`, links diretos para Gitea/ArgoCD, `Terraform-Style Plan (+5 criar, ~13 atualizar)` e `7/7` validações determinísticas aprovadas.
+
+![Pipeline SRE IA Concluída com GitOps](./imagens/v2-17.png)
+
+### 3. Multi-Cluster Flow — Gateway API (`kgateway`) Cross-Cluster
+Topologia inter-cluster conectando dois clusters Kind locais (`cluster-girops3 ➔ cluster-girops4`) via East-West Gateway (`Backend` + `HTTPRoute`), exibindo rotas locais, auto-provisionamento de app echo no destino e botão **`Testar E2E`** validando tráfego HTTP real cross-cluster.
+
+![Multi-Cluster Flow via kgateway](./imagens/v2-22.png)
+
+### 4. Avaliação de Integrações & Arquitetura IA (Parecer do Arquiteto Ollama)
+Modal de 5 etapas com o parecer arquitetural gerado pelo modelo local (`qwen38-davidau-iq2m`), detalhando o que a IA avaliou e por quê, telemetria LLMOps nos logs (`Invocado=SIM | Respondeu=SIM | JSON Válido=SIM | Fallback=NÃO`) e resolução em lote com 1 clique.
+
+![Avaliação de Integrações e Parecer do Arquiteto IA](./imagens/v2-13.png)
+
+### 5. Sugestões IA no Card & Resolução 1-Clique (`Inspector — Aba IA`)
+Card `sandbox-gateway` exibindo o badge de recomendação do modelo local (`OLLAMA IA`) no Inspector lateral com explicação técnica e ação direta 1-clique (ex.: `Criar HTTPRoute p/ rabbitmq-broker`).
+
+![Sugestões IA no Card e Ação 1-Clique](./imagens/v2-15.png)
+
+### 6. Inspector em Tempo Real (`Aba Logs`) + Cards GitOps (`ArgoCD` & `Gitea`)
+Zoom nos cards nativos `argocd-server`, `gitea`, `argocd-server-route` e `gitea-http-route` com status `Accepted: True` / `1/1 Ready`, portas NodePort clicáveis e streaming de logs reais do pod `argocd/argocd-server` com diagnóstico IA sob demanda (`Avaliar Logs c/ IA`).
+
+![Inspector Logs em Tempo Real e Cards GitOps](./imagens/v2-11.png)
+
+### 7. Auditoria no Cluster (`sandbox-audit`) & Telemetria LLMOps
+Histórico gravado em `ConfigMaps` no namespace `sandbox-audit` + espelho JSON local, com comando `kubectl` copiável, bloco **GitOps (`Commit` • `ArgoCD: Synced / Healthy` • arquivos por onda)** e painel **Auditoria LLMOps** exibindo `Invocado`, `Respondeu`, `JSON Válido`, `Timeout`, `Fallback` e expansor **`Ver Stream Completo / Prompt & Resposta`** para `ai-plan` e `ai-verdict`.
+
+![Auditoria no Cluster e Telemetria LLMOps](./imagens/v2-20.png)
+
+### 8. Drawer da Pipeline IA (`GitOps Toggle` & `Auto-Rollback`)
+Painel lateral `Agente SRE IA • Pipeline (Ollama Online)` com controles para `Gerar Plan (IA)`, `Plan + Implantar + Testar`, `Testar Cluster`, modo `GitOps (Gitea + ArgoCD)` e opção de `Auto-Rollback` seguro via `git revert`.
+
+![Drawer da Pipeline IA com GitOps e Auto-Rollback](./imagens/v2-06.png)
+
+### 9. Compilador de Manifestos Kubernetes em Tempo Real (`Ver YAML`)
+Visualização instantânea de todos os manifestos Kubernetes compilados a partir do grafo visual (`Recursos K8s` e `Configuração Kind`), com botões para copiar ou baixar `.yaml`.
+
+![Compilador de Manifestos Kubernetes em Tempo Real](./imagens/v2-08.png)
 
 <details>
-<summary><strong>📷 Ver todas as 22 capturas HD da v2 (GitOps Gitea + ArgoCD + Kustomize, Multi-Cluster, Auto-Organizar, Chat Co-Pilot, Inspector 5 Abas e Auditoria LLMOps)</strong></summary>
+<summary><strong>📷 Ver todas as 22 capturas HD da v2 (`./imagens/v2-01.png` a `v2-22.png`)</strong></summary>
 
 | # | Captura | # | Captura |
 | :-: | :--- | :-: | :--- |
@@ -78,12 +117,15 @@ Plataforma local interativa para **projetar, validar, versionar em GitOps (Gitea
 
 </details>
 
-### 🖼️ Tour Base da Plataforma (`./docs/images/`)
-- [Arquitetura Multi-Stack no Canvas](./docs/images/12-arquitetura-completa-multi-stack.png)
-- [Pipeline SRE IA Concluída & Cards Online](./docs/images/11-pipeline-ia-concluida-acessos-cards.png)
-- [Central de Acessos, URLs, Credenciais & Túneis](./docs/images/18-central-acessos-urls-credenciais.png)
-- [Auditoria no Cluster (Resumo & Antes vs Depois)](./docs/images/14-auditoria-resumo-decisao-ia.png)
-- [Terminal `kubectl` Embarcado](./docs/images/17-terminal-kubectl-embarcado.png)
+<details>
+<summary><strong>🖼️ Capturas Adicionais do Tour Base (`./docs/images/`)</strong></summary>
+
+- **Arquitetura Multi-Stack no Canvas**
+  ![Arquitetura Multi-Stack no Canvas](./docs/images/12-arquitetura-completa-multi-stack.png)
+- **Central de Acessos, URLs, Credenciais & Túneis**
+  ![Central de Acessos, URLs, Credenciais e Túneis](./docs/images/18-central-acessos-urls-credenciais.png)
+
+</details>
 
 ---
 
@@ -137,10 +179,11 @@ Veja o plano completo em [**`roadmap/ROADMAP.md`**](./roadmap/ROADMAP.md):
 | Onda | Prioridade | Próximas Entregas |
 | :--- | :---: | :--- |
 | **Onda 1 (Restante)** | `P0` | Extrair hooks de `client/src/App.tsx` (`useClusterSync`, `useAiAdvisor`, `useSandboxDeploy`) e concluir quebra das abas restantes do `InspectorModal.tsx`. |
+| **Onda 1.5 — Trust & Safety Hardening** | `P0` | Bind `127.0.0.1` + CORS restrito + Local Auth Token, `execFile` sem shell (`clusterService.js`, `gitopsService.js`, `/api/terminal/exec`), Safety Gate 1-clique no ChatOps/Canvas, `AbortSignal` real no Ollama e mascaramento de senhas na API. |
 | **Onda 2 — Architecture Context Engine** | `P1` | Inventário inteligente de CRDs/operadores, grafo real de dependências (`Endpoints`/`EndpointSlice` + `envFrom`) e **Cross-System Consistency Engine** (comparando Canvas ↔ Gitea ↔ ArgoCD ↔ Kubernetes API ↔ Auditoria). |
 | **Onda 3 — Governança & Execução Controlada** | `P1` | **Tool Registry estruturado** no Chat Co-Pilot substituindo `if/regex` + **Safety Gate** (`Read-only` vs `Write` vs `Destructive` com confirmação na UI). |
 | **Onda 4 — Operação Contínua SRE** | `P1/P2` | **Live Auto-Sync** (polling leve 5–10s com toggle ON/OFF), **Preview Diff / Dry-Run (`kubectl diff`)**, **Self-Healing multi-falha** (`CrashLoopBackOff`, `OOMKilled`, `0 Endpoints`) e **Chaos Lab** (injeção controlada de falhas). |
-| **Onda 5 — Multi-Cluster Avançado & Inferência LLM** | `P2` | **LLM Inference Optimization Lab** (`E0 Baseline` ➔ `E1 GPU Runtime: FLASH_ATTENTION=1 + KV_CACHE=q8_0 + KEEP_ALIVE=30m + numCtx=4096` + métricas reais `eval_count`/`tok/s` do Ollama), links `nip.io` + header `X-Source-Cluster`, Canary Multi-Cluster, Memória Curta no Chat e RBAC (`kubectl auth can-i`). |
+| **Onda 5 — Inferência/Tokens Ollama, Multiagente & Multi-Cluster** | `P2` | **Otimização de Inferência & Tokens Ollama (`E0–E4`)** (GPU offload, KV cache `q8_0`, compressão de `hardFacts`, budget de `<think>` e Model Routing), **Arquitetura Multiagente** (`Architect`, `Security`, `SRE`, `GitOps` no Ollama), links `nip.io` + `X-Source-Cluster`, Canary Multi-Cluster, Memória Curta e RBAC (`kubectl auth can-i`). |
 
 ---
 

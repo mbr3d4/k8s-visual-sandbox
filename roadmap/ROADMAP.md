@@ -49,12 +49,13 @@
 ### Visão Estratégica
 | Onda | Foco | Prioridade |
 | :--- | :--- | :---: |
-| **Onda 0** | Preservação, Zero-Secrets, commit e publicação (`github.com/mbr3d4`) | `P0 — Imediato` |
-| **Onda 1** | Fundação arquitetural (modularização backend/frontend + testes automatizados) | `P0 — Imediato` |
+| **Onda 0** | Preservação, Zero-Secrets, commit e publicação (`github.com/mbr3d4`) | `✅ Concluída (v2.0.0)` |
+| **Onda 1** | Fundação arquitetural (modularização backend/frontend + testes automatizados) | `🟡 Em progresso` |
+| **Onda 1.5** | **Trust & Safety Hardening** (rede local, `execFile` sem shell, Safety Gate ChatOps, `AbortSignal` Ollama) | `P0 — Próxima imediata` |
 | **Onda 2** | Architecture Context Engine e inteligência contextual baseada no cluster real | `P1 — Próxima evolução` |
 | **Onda 3** | Governança, Tool Registry e Safety Gate (`Read-only` / `Write` / `Destructive`) | `P1 — Próxima evolução` |
 | **Onda 4** | Experiência operacional contínua (Live Auto-Sync, Diff/Dry-Run, Self-Healing, Chaos Lab) | `P1/P2` |
-| **Onda 5** | Evolução Multi-Cluster, Memória Curta, LLMOps na UI, RBAC/NetPol e Multiagente Experimental | `P2 — Evolução` |
+| **Onda 5** | Multi-Cluster, Memória Curta, LLMOps, Otimização de Tokens Ollama, RBAC/NetPol e Multiagente | `P2 — Evolução` |
 
 ---
 
@@ -96,14 +97,34 @@
 - [ ] Dividir `client/src/components/InspectorModal.tsx` em subcomponentes por aba: `PropertiesTab`, `AiTab`, `YamlTab`, `LogsTab`, `DescribeTab`.
 
 #### 1.4 Testes Automatizados & Pre-Delivery Gate
-- [x] Adotar `node:test` no backend (`6/6` testes passando em `server/tests/aiModules.test.js`) e `Vitest` no frontend (`3/3` testes passando em `client/src/engine/__tests__/compilerAndConnector.test.ts`).
-- [x] Cobrir invariantes críticos iniciais: Facade `AiPipelineService`, `planAnalyzer`, `validators`, `gitopsService`, preservação de `backendPort` e `HTTPRoute` cross-cluster no `compiler.ts` e `Prometheus ➔ RabbitMQ :15692` no `autoConnector.ts`.
+- [x] Adotar `node:test` no backend (`10/10` testes passando em `server/tests/aiModules.test.js`) e `Vitest` no frontend (`6/6` testes passando em `client/src/engine/__tests__/compilerAndConnector.test.ts`).
+- [x] Cobrir invariantes críticos iniciais: Facade `AiPipelineService`, `planAnalyzer` (incluindo paridade `allNamespaces`), `validators`, `gitopsService`, preservação de `backendPort` e `HTTPRoute` cross-cluster no `compiler.ts` e `Prometheus ➔ RabbitMQ :15692` no `autoConnector.ts`.
 - [x] Gate obrigatório validado:
   ```bash
   npx tsc --noEmit && npm run build && node --check server/src/index.js && npm test
   ```
 
 > **Critério de conclusão:** Modularização sem regressão funcional e suíte de testes protegendo os invariantes críticos.
+
+---
+
+### 🔐 Onda 1.5 — Trust & Safety Hardening (`P0 — Pós-Auditoria Estática v2.0.0`)
+**Objetivo:** Fechar vulnerabilidades reais de exposição de rede, execução via shell, mutações automáticas da IA e inferência órfã no Ollama, sem burocratizar a experiência de lab local.
+
+#### 1.5.1 PR 1 — Hardening de Runtime, Rede & Execução Sem Shell
+- [ ] **Rede & Auth Local:** Bind explícito do Express em `127.0.0.1` (configurável via `HOST`), CORS restrito a `http://localhost:3000` / `http://127.0.0.1:3000` e suporte a Local Auth Token via `.env` (`X-Sandbox-Token`).
+- [ ] **Zero Shell Interpolation (`execFile`):** Substituir `execAsync` interpolado por `execFile('kubectl', [...args])` em `server/src/clusterService.js` (`scaleDeployment`, `getConfigDetails`, `getServiceDetails`, etc.) e auditar chamadas em `server/src/gitopsService.js`.
+- [ ] **Terminal Embutido Seguro (`/api/terminal/exec`):** Remover execução via `/bin/sh`, adotar parser de argumentos com allowlist real de subcomandos `kubectl` e implementar filtro seguro em memória no `stdout` (substituindo `| grep` sem abrir shell injection).
+- [ ] **Validação Estrita de Inputs K8s:** Validar `clusterName`, `namespace` e `resourceName` contra regex RFC 1123 (`^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$`) antes de qualquer invocação de CLI.
+- [ ] **Fronteira de Confiança & Build Reprodutível:** Documentar explicitamente `/var/run/docker.sock` + `network_mode: host` como Trust Boundary local para Kind e migrar `Dockerfile` para `npm ci`.
+
+#### 1.5.2 PR 2 — Unified AI Safety Gate, Secrets Masking & Abort de Inferência
+- [ ] **Safety Gate no ChatOps (`chatAgent.js`):** Ações read-only (`logs`, `get`, `describe`, `events`) continuam diretas; mutações (`rollout restart`, `scale`) passam a retornar `pendingAction` (preview do comando + alvo) exigindo confirmação explícita.
+- [ ] **Aprovação 1-Clique no Canvas (`AiChatDrawer.tsx`):** Remover auto-execução imediata de `onExecuteActions(data.actions)` e exibir card de confirmação 1-clique antes de aplicar alterações no canvas ou no cluster.
+- [ ] **Cancelamento Real no Ollama (`llmClient.js`):** Propagar `AbortController`/`AbortSignal` real no timeout e no evento `req.on('close')` do SSE, garantindo que a GPU/VRAM seja liberada imediatamente em timeouts ou desconexões (evitando inferência órfã).
+- [ ] **Mascaramento de Credenciais na API (`getClusterEndpoints`):** Retornar senhas mascaradas por padrão na listagem de acessos e expor revelação/cópia apenas por ação explícita na Central de Acessos.
+
+> **Critério de conclusão:** Zero execução interpolada via shell nos endpoints de API, backend isolado em loopback, nenhuma mutação de IA sem confirmação 1-clique e timeout abortando inferência real no Ollama.
 
 ---
 
@@ -182,20 +203,30 @@
 - [x] Telemetria LLMOps completa na Auditoria (`AuditModal.tsx` + `sandbox-audit` ConfigMap + `summary.txt`): `invoked`, `responded`, `validJson`, `timedOut`, `fallbackTriggered` + motivo, `suggestionOrigin` (`Ollama IA` vs `Determinístico` vs `Guardrails` vs `Conexões IA`) e visualizador expansível de **Prompt + Stream Bruto (`<think>` + JSON)**.
 - [ ] Exibir telemetria em tempo real (motor, latência `ms`, `tok/s` e tokens verificados do Ollama) direto nos cards/respostas do chat e do advisor.
 
-#### 5.3.1 Laboratório de Otimização de Inferência LLM (`LLM Inference Optimization Lab` — RTX 4070 SUPER 12 GB)
+#### 5.3.1 Laboratório de Otimização de Inferência & Tokens LLM (`LLM Inference & Token Optimization Lab` — RTX 4070 SUPER 12 GB)
 > **Diagnóstico Empírico Medido (`2026-12-06`):** `qwen38-davidau-iq2m` (`26.9B`, `IQ2_M`, `Capabilities: thinking`) rodando em `19% CPU / 81% GPU` com `numCtx=8192`, `10.8 GB / 12 GB` VRAM e sem `OLLAMA_FLASH_ATTENTION` / `OLLAMA_KV_CACHE_TYPE` / `OLLAMA_KEEP_ALIVE` configurados no systemd (`ai-plan`: `169,35s`, `ai-verdict`: `37,80s`).
 - [ ] **E0 — Baseline Controlado (`scripts/llm-benchmark.mjs`):** Medir `load_duration`, `prompt_eval_count`, `prompt_eval_duration`, `eval_count` (incluindo `<think>`), `eval_duration` (`tok/s`), VRAM e `% CPU/GPU` em 5 execuções idênticas.
 - [ ] **E1 — GPU Runtime (0 perda de qualidade):** Testar `OLLAMA_FLASH_ATTENTION=1`, `OLLAMA_KV_CACHE_TYPE=q8_0`, `OLLAMA_KEEP_ALIVE=30m` e `OLLAMA_NUM_CTX=4096` para puxar offload de `81% ➔ ~95–100% GPU` (meta experimental: `-30%`+ de latência preservando `100%` dos critérios de qualidade).
 - [ ] **E2 — Context & Prompt Cache:** Prefixos estáticos + bloco dinâmico validando reaproveitamento via `prompt_eval_duration` / cache do Ollama; acoplar `eval_count` e `prompt_eval_count` reais da API Ollama em `llmClient.js`.
 - [ ] **E3 — Execution Architecture:** Levar streaming de tokens também para `ai-plan` e `ai-verdict` no `pipelineRunner.js` (mantendo `OLLAMA_NUM_PARALLEL=1` na GPU de 12 GB).
+- [ ] **E4 — Otimização de Tokens & Context Engineering do Agente (Ollama):**
+  - **Compressão Estrutural de Payloads:** Enviar apenas `hardFacts` e diffs compactos (removendo metadados verbosos de K8s, `managedFields` e YAML redundante), definindo orçamento máximo de tokens por etapa (`ai-plan`, `ai-advisor`, `ai-verdict`, `chat`).
+  - **Progressive Retrieval no Chat & Advisors:** Injetar resumo enxuto do cluster no primeiro turno e carregar `logs`/`describe` completos apenas sob demanda.
+  - **Controle de Reasoning/Thinking Budget:** Desabilitar ou limitar `<think>` em tarefas classificatórias/JSON estruturado simples, reservando raciocínio longo para RCA e revisão arquitetural.
+  - **Model Routing (Leve vs Pesado):** Permitir configurar um modelo rápido (ex: `7B/8B`) para triagem/chat ágil e um modelo de raciocínio maior para planos/diagnósticos complexos.
 
 #### 5.4 RBAC & NetworkPolicy Assistidos pelo Cluster (`P2`)
 - [ ] Cards visuais para `ServiceAccount`, `Role`/`ClusterRole`, `RoleBinding` e `NetworkPolicy`.
 - [ ] Validar permissões efetivas delegando ao **`kubectl auth can-i`** real do cluster (sem reimplementar simulador RBAC em JS) e explicar bloqueios de política com apoio da IA.
 
-#### 5.5 Multiagente Experimental — Supervisor / Especialistas (`P2 — Benchmark`)
-- [ ] Testar arquitetura enxuta (**1 Supervisor ➔ 1 Especialista sob demanda**: `Architecture`, `Network`, `Security`, `Reliability` + `Validator` determinístico) rodando sobre Ollama local.
-- [ ] **Gate científico:** Só promover para padrão se o benchmark real demonstrar ganho de precisão que justifique o acréscimo de latência/tokens frente ao agente único.
+#### 5.5 Arquitetura Multiagente — Coordenador & Especialistas no Ollama (`P2 — Benchmark`)
+- [ ] Evoluir do agente único para uma arquitetura enxuta de **múltiplos agentes especializados sob demanda** (**1 Coordenador Determinístico/Supervisor ➔ Especialista certo**):
+  - **Architect Agent:** topologia visual, acoplamento de stacks, dependências e anti-patterns.
+  - **Security & Policy Agent:** RBAC, `NetworkPolicy`, Zero-Secrets e hardening de manifestos.
+  - **SRE & Troubleshooting Agent:** correlação de `Logs`, `Describe`, eventos, RCA e planos de self-healing.
+  - **GitOps & Release Agent:** auditoria de diffs, Kustomize, sync waves, drift e estratégia de rollback.
+- [ ] **Model Routing por Papel:** Associar modelos Ollama distintos conforme a complexidade do especialista (reduzindo tokens e latência sem sacrificar profundidade) e integrar cada agente ao `Tool Registry` (Onda 3) com escopo mínimo de ferramentas.
+- [ ] **Gate científico:** Só promover para modo padrão se o benchmark real demonstrar ganho de precisão que justifique o acréscimo de latência/tokens frente ao agente único.
 
 ---
 
@@ -204,7 +235,7 @@
 | # | Gap | Risco | Investigação / Ação |
 | :-: | :--- | :--- | :--- |
 | **1** | **Drift de `Endpoints`** | `Service` aparenta saudável mas retorna `503` sem tráfego | Cruzar `Endpoints`/`EndpointSlice` no `clusterService.js` |
-| **2** | **Monólito IA (`4.435` LOC)** | Regressões silenciosas e alto acoplamento | Modularização em `server/src/ai/` + testes (Onda 1) |
+| **2** | **Monólito IA (`4.435` LOC)** | Regressões silenciosas e alto acoplamento | `✅ Resolvido na Onda 1.1` (`server/src/ai/` + `10/10` testes) |
 | **3** | **Canvas vs Cluster** | Diagnósticos baseados em inferência obsoleta | Garantir precedência absoluta do cluster real |
 | **4** | **Segurança de execução** | Ações indevidas disparadas pelo chat | Tool Registry + Safety Gate (Onda 3) |
 | **5** | **Qualidade da auditoria** | Histórico sem intenção/ferramenta/aprovação | Enriquecer payload de auditoria (Onda 3.3) |
@@ -213,6 +244,8 @@
 | **8** | **Contexto da IA** | Recomendações desconectadas do cluster instalado | Architecture Context Engine (Onda 2) |
 | **9** | **Observabilidade da IA** | Sem visibilidade de custo/latência real | Instrumentação LLMOps na UI (Onda 5.3) |
 | **10** | **Cobertura de testes** | Quebras invisíveis entre refatorações | `node:test` + `Vitest` + Pre-Delivery Gate (Onda 1.4) |
+| **11** | **Exposição de rede & Shell Injection** | Bind `0.0.0.0` + `cors()` + `execAsync` interpolado | Bind `127.0.0.1`, CORS restrito, `execFile` sem shell (Onda 1.5) |
+| **12** | **Inferência órfã & Budget de tokens** | `Promise.race` não aborta Ollama + payloads verbosos | `AbortSignal` real (Onda 1.5) + Context/Token Optimization `E0–E4` (Onda 5.3.1) |
 
 ---
 
@@ -228,6 +261,7 @@
 8. **Compatibilidade retroativa:** refatorações não removem funcionalidades existentes sem decisão explícita.
 9. **Falha segura:** se o LLM estiver offline, os guardrails determinísticos continuam operando integralmente.
 10. **Testabilidade obrigatória:** toda entrega exige verificação real (typecheck, build, testes e evidência E2E).
+11. **Execução sem shell e fronteira de rede local:** comandos `kubectl`/`git` devem usar `execFile` com argumentos validados (nunca interpolação shell) e a API local deve escutar em loopback (`127.0.0.1`) por padrão.
 
 ---
 
@@ -239,18 +273,21 @@
 | `P0.2` | Modularização de `aiPipeline.js` + separação Core vs IA | Onda 1 | `P0.1` |
 | `P0.3` | Testes automatizados (`node:test` + `Vitest`) e Pre-Delivery Gate | Onda 1 | `P0.2` |
 | `P0.4` | Modularização do Frontend (`App.tsx` hooks + `InspectorModal` tabs) | Onda 1 | `P0.3` |
+| `P0.5` | **Trust & Safety PR 1:** Bind `127.0.0.1`, CORS restrito, `execFile` sem shell & validação K8s | Onda 1.5 | `P0.3` |
+| `P0.6` | **Trust & Safety PR 2:** Safety Gate 1-clique no ChatOps/Canvas, `AbortSignal` Ollama & Secrets Masking | Onda 1.5 | `P0.5` |
 | `P1.1` | Live Auto-Sync (polling leve 5–10s com toggle ON/OFF) | Onda 4 | `P0.3` |
-| `P1.2` | Tool Registry estruturado + Safety Gate (`Read`/`Write`/`Delete`) | Onda 3 | `P0.2` |
+| `P1.2` | Tool Registry estruturado + Safety Gate completo (`Read`/`Write`/`Delete`) | Onda 3 | `P0.6` |
 | `P1.3` | Architecture Context Engine (Inventário + Grafo Real + Contexto IA) | Onda 2 | `P0.2` |
-| `P1.4` | Detecção de `Endpoints` vazios e drift visual | Onda 2 | `P0.3` |
+| `P1.4` | Detecção de `Endpoints` vazios, drift visual & Cross-System Consistency Engine | Onda 2 | `P0.3` |
 | `P1.5` | Preview de Diff / Dry-Run (`kubectl diff`) | Onda 4 | `P1.2` |
 | `P1.6` | Melhorias P1 do Multi-Cluster (`nip.io`, `X-Source-Cluster`, badge boot, inputs RabbitMQ) | Onda 5 | `P0.3` |
+| `P1.7` | **Otimização de Inferência & Tokens Ollama (`E0–E4`)** — GPU offload, compressão de contexto e budget | Onda 5 | `P0.6` |
 | `P2.1` | Self-Healing Multi-Falha (`CrashLoop`, `OOMKilled`, `Pending`, `0 Endpoints`) | Onda 4 | `P1.2` + `P1.3` |
 | `P2.2` | Modo Chaos Lab (injeção controlada + recuperação) | Onda 4 | `P1.1` + `P2.1` |
 | `P2.3` | Observabilidade LLMOps na UI + Memória Curta no Chat | Onda 5 | `P0.2` |
 | `P2.4` | RBAC (`kubectl auth can-i`) e `NetworkPolicy` visuais | Onda 5 | `P1.2` |
 | `P2.5` | Canary / Traffic Splitting Multi-Cluster + `Backend` card + `docker stats` | Onda 5 | `P0.3` |
-| `P2.6` | Experimento Multiagente (Supervisor ➔ Especialista) com benchmark real | Onda 5 | `P1.2` + `P1.3` |
+| `P2.6` | **Arquitetura Multiagente no Ollama** (`Architect`, `Security`, `SRE`, `GitOps` + Model Routing) | Onda 5 | `P1.2` + `P1.3` + `P1.7` |
 
 ---
 
